@@ -1,0 +1,196 @@
+package main
+
+import (
+	"encoding/base64"
+	"regexp"
+	"strings"
+)
+
+var gbRawObject = regexp.MustCompile(`^r1_[a-f0-9]{24}_[a-f0-9]{40}\.bin$`)
+
+// Color releases are gated by the same capability on list and download.
+var gbReleases = []struct {
+	sha  string
+	size int64
+}{
+	{"5d4a145d0a3fb6ae25d467006298069e2a17fbae3cad4f9ac33f4463901d4498", 262144},
+	{"6c0d023d23ec31b131861b41837969773a7e759713fc22aebc8fd551fadb4472", 1048576},
+	{"962c5da34ac71c884e86809da3874a6168e204342df0725e6dcdff4ae8d6e891", 524288},
+	{"32bcab4c33cab02afdcf682c10f95cb669e4aeb790121e34aa75a6c14b32ddff", 4194304},
+}
+
+func refluxRelease(sha string) int64 {
+	for _, r := range gbReleases {
+		if r.sha == sha {
+			return r.size
+		}
+	}
+	return 0
+}
+
+func supportedReflux(flags []string) int {
+	if len(flags) == 1 {
+		switch flags[0] {
+		case "reflux-v1":
+			return 3
+		case "reflux-v2":
+			return len(gbReleases)
+		}
+	}
+	return 0
+}
+
+func (g gbLibrary) checkRelease(sha string, size int64, raw bool) {
+	if expected := refluxRelease(sha); expected != 0 && (g.personal || !raw || expected != size) {
+		fail(422, "GB_UNSUPPORTED_ROM", "这款彩色游戏仅支持共享库原版卡带")
+	}
+}
+
+func gbMissing() { fail(404, "GB_GAME_MISSING", "卡带已下架，请刷新游戏库") }
+
+func gbInvalid() { fail(422, "GB_INVALID_GAME", "请核对游戏名称、卡带和 COS 对象") }
+
+func (g gbLibrary) withArtwork() string {
+	return g.table() + " c LEFT JOIN gb_rom r ON r.appid=c.appid AND r.sha=c.sha AND r.byte_size=c.byte_size"
+}
+
+func (g gbLibrary) list(web, mono bool, releases int) []M {
+	if g.personal {
+		releases = 0
+	}
+	fields, from := "", g.table()+" c"
+	if web {
+		fields, from = ",r.md5,c.object_name,c.cover_webp IS NOT NULL AS custom", g.withArtwork()
+	} else if mono {
+		fields, from = ",r.md5,c.cover_mono AS sticker", g.withArtwork()
+	}
+	rows := g.query("SELECT c.name,c.sha,c.byte_size"+fields+" FROM "+from+`
+        WHERE c.appid=? AND c.owner_id=? ORDER BY c.updated_at DESC,c.sha LIMIT 128`, g.AppID, g.owner)
+	ordinary := make([]M, 0, len(rows))
+	color := map[string]M{}
+	for _, r := range rows {
+		sha, size := str(r["sha"]), num(r["byte_size"])
+		item := M{"name": str(r["name"]), "sha": sha, "bytes": size}
+		if web {
+			item["url"] = nil
+			if file := str(r["object_name"]); file != "" {
+				item["url"] = gbOrigin + file
+			}
+			item["hasCover"] = true
+			item["coverSource"] = "custom"
+			if num(r["custom"]) == 0 {
+				item["coverSource"] = g.automaticArt(sha, str(r["md5"]), size).source
+			}
+		} else if mono {
+			bytes, _ := r["sticker"].([]byte)
+			if bytes == nil {
+				bytes = g.automaticArt(sha, str(r["md5"]), size).mono
+			}
+			item["mono"] = base64.StdEncoding.EncodeToString(bytes)
+		}
+		if expected := refluxRelease(sha); expected != 0 {
+			if expected == size {
+				color[sha] = item
+			}
+			continue
+		}
+		ordinary = append(ordinary, item)
+	}
+	items := make([]M, 0, len(rows))
+	for _, release := range gbReleases[:releases] {
+		if item := color[release.sha]; item != nil {
+			item["gbc"], item["author"] = true, "reflux"
+			items = append(items, item)
+		}
+	}
+	return append(items, ordinary...)
+}
+
+func (g gbLibrary) verifyFile() string {
+	if len(g.Body) != 1 {
+		gbInvalid()
+	}
+	file := gbObject(g.Body["url"])
+	if (g.personal || strings.HasPrefix(file, "r1_")) && !strings.HasPrefix(file, g.rawPrefix()) {
+		gbMissing()
+	}
+	row := g.one("SELECT owner_id FROM "+g.table()+" WHERE appid=? AND object_name=?", g.AppID, file)
+	if row != nil && str(row["owner_id"]) != g.owner {
+		gbMissing()
+	}
+	return file
+}
+
+func (g gbLibrary) cover(sha string) []byte {
+	if !tokenRE.MatchString(sha) {
+		gbMissing()
+	}
+	row := g.one("SELECT c.byte_size,r.md5,c.cover_webp AS sticker FROM "+g.withArtwork()+
+		" WHERE c.appid=? AND c.owner_id=? AND c.sha=?", g.AppID, g.owner, sha)
+	if row == nil {
+		gbMissing()
+	}
+	if img, ok := row["sticker"].([]byte); ok {
+		return img
+	}
+	return g.automaticArt(sha, str(row["md5"]), num(row["byte_size"])).webp
+}
+
+func (g gbLibrary) setCover() M {
+	sha := text(g.Body["sha"])
+	if len(g.Body) != 2 || !tokenRE.MatchString(sha) {
+		gbInvalid()
+	}
+	cover := normalizeCover(g.Body["image"])
+	mono := packMono(cover)
+	n, err := g.exec("UPDATE "+g.table()+" SET cover_webp=?,cover_mono=? WHERE appid=? AND owner_id=? AND sha=?",
+		cover, mono, g.AppID, g.owner, sha).RowsAffected()
+	must(err)
+	// MySQL may return zero for an exact retry.
+	if n == 0 && g.one("SELECT 1 FROM "+g.table()+" WHERE appid=? AND owner_id=? AND sha=?", g.AppID, g.owner, sha) == nil {
+		gbMissing()
+	}
+	return M{"ok": true}
+}
+
+func (g gbLibrary) download(sha string, releases int) M {
+	if !tokenRE.MatchString(sha) {
+		gbMissing()
+	}
+	expected := refluxRelease(sha)
+	if expected != 0 {
+		enabled := false
+		for _, release := range gbReleases[:releases] {
+			if release.sha == sha {
+				enabled = true
+			}
+		}
+		if g.personal || !enabled {
+			gbMissing()
+		}
+	}
+	row := g.one("SELECT object_name,byte_size,sealed_key FROM "+g.table()+" WHERE appid=? AND owner_id=? AND sha=?", g.AppID, g.owner, sha)
+	if row == nil || (expected != 0 && (num(row["byte_size"]) != expected || row["sealed_key"] != nil)) {
+		gbMissing()
+	}
+	size := gbBytes(M{"bytes": float64(num(row["byte_size"]))})
+	file := str(row["object_name"])
+	var seed any
+	switch {
+	case row["sealed_key"] != nil:
+		seed = g.unseal(sha, file, size, row["sealed_key"].([]byte))
+	case row["object_name"] == nil:
+		// Linked entries have no direct web URL. Resolve a shared object only
+		// after verifying the owner's entry and exact content metadata.
+		rom := g.one("SELECT object_name FROM gb_rom WHERE appid=? AND sha=? AND byte_size=?", g.AppID, sha, size)
+		file = str(rom["object_name"])
+		if !gbRawObject.MatchString(file) {
+			gbMissing()
+		}
+	case !strings.HasPrefix(file, g.rawPrefix()):
+		gbMissing()
+	}
+	ticket := g.gbRead(file)
+	ticket["sha"], ticket["bytes"], ticket["seed"] = sha, size, seed
+	return ticket
+}

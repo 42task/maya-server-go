@@ -1,0 +1,52 @@
+# Portainer Docker Standalone. Deploy the same service on B0 and B1.
+# Keep stack variables outside source control. One controlled Traefik hop.
+name: maya-go
+services:
+  maya-go:
+    image: hkccr.ccs.tencentyun.com/gdgeek/maya-api-go:latest
+    platform: linux/amd64
+    pull_policy: always
+    command: ["-serve-only"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    mem_limit: 256m
+    cpus: "0.75"
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-wx2675a606d3bd242c}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:?required}
+      DEVICE_SIGNING_SECRET: ${DEVICE_SIGNING_SECRET:-}
+      DEVICE_SIGNING_REQUIRED: ${DEVICE_SIGNING_REQUIRED:-false}
+      ROKID_DEVELOPER_SK: ${ROKID_DEVELOPER_SK:-}
+      ROOT_PHONE: ${ROOT_PHONE:-}
+      ADMIN_LOGIN_ENV_VERSION: ${ADMIN_LOGIN_ENV_VERSION:-release}
+      PUBLIC_ORIGIN: https://g0.4mr.cn
+      ADDITIONAL_PUBLIC_ORIGINS: https://g1.4mr.cn,https://go.4mr.cn
+      MYSQL_HOST: ${MYSQL_HOST:?required}
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-maya}
+      MYSQL_USER: ${MYSQL_USER:?required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?required}
+      REDIS_URL: ${REDIS_URL:?required}
+      TRUST_PROXY: "1"
+      AVATAR_COS_BUCKET: maya-avatars-1251022382
+      AVATAR_COS_REGION: ap-nanjing
+      AVATAR_COS_ROLE_NAME: maya-avatar-writer
+    networks: [proxy]
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.maya-go.rule: Host(`g0.4mr.cn`) || Host(`g1.4mr.cn`) || Host(`go.4mr.cn`)
+      traefik.http.routers.maya-go.entrypoints: websecure
+      traefik.http.routers.maya-go.tls: "true"
+      traefik.http.routers.maya-go.middlewares: test-compress@file
+      traefik.http.routers.maya-go.service: maya-go
+      traefik.http.services.maya-go.loadbalancer.server.port: "8080"
+networks:
+  proxy:
+    external: true

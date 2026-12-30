@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS gb_play_session (
+  id char(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  appid varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id bigint unsigned NOT NULL,
+  session_id char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  game_id varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  game_name varchar(32) NOT NULL,
+  system_id enum('GB','GBC','FC') NOT NULL,
+  source_type enum('official','builtin','personal') NOT NULL,
+  started_at datetime(3) NOT NULL,
+  last_seen_at datetime(3) NOT NULL,
+  ended_at datetime(3) NULL,
+  active_ms bigint unsigned NOT NULL,
+  reason enum('return','closed','error','account','interrupted') NULL,
+  state enum('playing','paused','ended') NOT NULL,
+  UNIQUE KEY uq_gb_play_session (appid,user_id,session_id),
+  KEY ix_gb_play_started (appid,started_at,id),
+  KEY ix_gb_play_user_started (appid,user_id,started_at,id),
+  FOREIGN KEY (user_id) REFERENCES game_user(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

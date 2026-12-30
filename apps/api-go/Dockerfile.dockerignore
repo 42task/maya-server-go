@@ -1,0 +1,8 @@
+**
+!api-go/*.go
+api-go/*_test.go
+!api-go/go.mod
+!api-go/go.sum
+!api/database/*.sql
+!api/database/gb-default.webp
+!api/database/gb-gallery.json.gz
