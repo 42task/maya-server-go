@@ -81,7 +81,7 @@ docker compose -p maya-go-tests -f compose.test.yml down -v
 
 本仓库的 `main` 与 `develop` 分支执行验证，`publish` 发布后端。原仓库继续单独管理 Node.js 和 Admin。CI 推送独立的 `maya-api-go:sha-<提交号>`、`maya-api-go:publish` 和 `maya-api-go:latest`，两个节点分别由现有 Watchtower 拉取。启用仓库变量 `MAYA_GO_VERIFY_NODES=true` 后，还会等待两个节点的健康检查返回同一发布提交号。
 
-- 在 B0 和 B1 使用相同的 [Stack](../../deploy/compose.go.yml)，只连接现有外部网络 proxy，不暴露宿主机端口。按原网关配置证书与压缩。两个节点都接受 g0、g1、go。DNS 使用指向已有后端主机名的 CNAME，避免把竞价实例的公网 IP 固定到新域名中。一个域名解析到一台机器时，自动补机与跨节点摘除故障流量是两件事。
+- 在 B0 和 B1 使用相同的 [Stack](../../deploy/compose.go.yml)，只连接现有外部网络 proxy，不暴露宿主机端口。网关采用现有 letsencrypt HTTP 验证。B0 设置 `MAYA_TLS_HOST=g0.4mr.cn` 和 `MAYA_TLS_ALIAS=go.4mr.cn`，B1 设置 `MAYA_TLS_HOST=g1.4mr.cn`，别名留空。只为 DNS 指向本机的域名请求证书。变更解析时须同步目标机证书范围。两个节点都接受 g0、g1、go。DNS 使用指向已有后端主机名的 CNAME，避免把竞价实例的公网 IP 固定到新域名中。一个域名解析到一台机器时，自动补机与跨节点摘除故障流量是两件事。
 - 两端使用统一的 `PUBLIC_ORIGIN` 和 `ADDITIONAL_PUBLIC_ORIGINS` 允许列表。Traefik 保留原 Host，绑定二维码、浏览器来源校验和设备签名使用本次请求的实际源。旧小程序扫码仍从原站进行。
 - 从受控配置注入与原服务一致的微信、Rokid、设备签名和业务库连接。三台 API 共享腾讯云的同一个 MySQL 库和同一 Redis 逻辑库。不要在代码、镜像或日志中放入口令。旧 Redis 的临时票据不会自动复制，切换时预留票据和签名窗口，保持设备密钥不变。云 Redis 需支持 GETDEL、SET NX EX 与 Lua。不要清空共享实例。
 - 原站已有迁移 037。Go Stack 启动只提供服务，不重跑数据迁移或定时清理。未来的兼容性迁移在备份确认后单独执行一次。在 B1 补机使用的镜像或初始化流程中同步此 Stack，确认实际绑定的云角色支持头像与卡带。仅在当前 B1 上点部署不能保证下次补机自动恢复。

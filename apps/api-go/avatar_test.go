@@ -173,3 +173,21 @@ func TestAvatarStorageIntegration(t *testing.T) {
 		t.Fatal("abandoned upload was not reclaimed")
 	}
 }
+
+func TestBackendRoleSelection(t *testing.T) {
+	a := &App{COSRole: "aiui-dev-aix"}
+	if a.cosEndpoint() != "http://169.254.0.23/latest/meta-data/cam/security-credentials/aiui-dev-aix" {
+		t.Fatal("backend role")
+	}
+	a.COSRole = "maya-avatar-writer"
+	if a.cosEndpoint() != cosRoleEndpoint {
+		t.Fatal("original role")
+	}
+	a.COSRole = "other"
+	defer func() {
+		if recover() == nil {
+			t.Fatal("unexpected role allowed")
+		}
+	}()
+	a.cosEndpoint()
+}

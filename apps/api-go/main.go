@@ -99,9 +99,10 @@ func config() *App {
 	}
 	bucket, region, role := os.Getenv("AVATAR_COS_BUCKET"), os.Getenv("AVATAR_COS_REGION"), os.Getenv("AVATAR_COS_ROLE_NAME")
 	if bucket != "" || region != "" || role != "" {
-		if bucket != "maya-avatars-1251022382" || region != "ap-nanjing" || role != "maya-avatar-writer" {
+		if bucket != "maya-avatars-1251022382" || region != "ap-nanjing" || (role != "maya-avatar-writer" && role != "aiui-dev-aix") {
 			panic("invalid avatar COS configuration")
 		}
+		a.COSRole = role
 		a.Storage = true
 	}
 	opts, err := redis.ParseURL(env("REDIS_URL", "redis://127.0.0.1:6379"))

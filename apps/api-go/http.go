@@ -43,6 +43,7 @@ type App struct {
 	Commit, DatabaseDir                  string
 	MasterKey                            []byte
 	RequireSignatures, Storage           bool
+	COSRole                              string
 	ProxyHops                            int
 
 	// Written once at startup. Keeping the primary Origin immutable lets

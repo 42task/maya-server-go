@@ -35,7 +35,7 @@ services:
       TRUST_PROXY: "1"
       AVATAR_COS_BUCKET: maya-avatars-1251022382
       AVATAR_COS_REGION: ap-nanjing
-      AVATAR_COS_ROLE_NAME: maya-avatar-writer
+      AVATAR_COS_ROLE_NAME: aiui-dev-aix
     networks: [proxy]
     labels:
       com.centurylinklabs.watchtower.enable: "true"
@@ -44,6 +44,9 @@ services:
       traefik.http.routers.maya-go.rule: Host(`g0.4mr.cn`) || Host(`g1.4mr.cn`) || Host(`go.4mr.cn`)
       traefik.http.routers.maya-go.entrypoints: websecure
       traefik.http.routers.maya-go.tls: "true"
+      traefik.http.routers.maya-go.tls.certresolver: letsencrypt
+      traefik.http.routers.maya-go.tls.domains[0].main: ${MAYA_TLS_HOST:?required}
+      traefik.http.routers.maya-go.tls.domains[0].sans: ${MAYA_TLS_ALIAS:-}
       traefik.http.routers.maya-go.middlewares: test-compress@file
       traefik.http.routers.maya-go.service: maya-go
       traefik.http.services.maya-go.loadbalancer.server.port: "8080"

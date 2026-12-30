@@ -25,7 +25,20 @@ var objectPath = regexp.MustCompile(`^(?:avatar-uploads/[1-9]\d{0,19}/[a-f0-9]{3
 
 func avatarOffline() { fail(503, "AVATAR_UNAVAILABLE", "头像存储暂不可用，请稍后重试") }
 
-// The only credential source is the same fixed CVM role as the Node service.
+// Only these two CVM roles can be used. Never construct metadata URLs from
+// host names, request fields, or arbitrary environment variables.
+func (a *App) cosEndpoint() string {
+	switch a.COSRole {
+	case "aiui-dev-aix":
+		return "http://169.254.0.23/latest/meta-data/cam/security-credentials/aiui-dev-aix"
+	case "", "maya-avatar-writer":
+		return cosRoleEndpoint
+	default:
+		avatarOffline()
+		return ""
+	}
+}
+
 // Do not forward metadata requests through an environment HTTP proxy.
 func (c *C) role() M {
 	if !c.Storage {
@@ -37,7 +50,7 @@ func (c *C) role() M {
 func (c *C) refreshRole() (M, time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", cosRoleEndpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.cosEndpoint(), nil)
 	must(err)
 	req.Header.Set("Accept", "application/json")
 	client := *c.HTTP
