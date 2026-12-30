@@ -48,6 +48,30 @@ func TestNodeInterop(t *testing.T) {
 	if len(routes) == 0 {
 		t.Error("Node did not enumerate its routes")
 	}
+	checkExpressRoutes(t, a, routes)
+	if err != nil {
+		t.Fatalf("local API interoperability test failed (%v), requires Node 24 and installed apps/api dependencies", err)
+	}
+}
+
+// Generated from the last released Express app. No private source checkout
+// or cross-repository credentials are needed for the public CI job.
+func TestV1Routes(t *testing.T) {
+	b, err := os.ReadFile("testdata/v1-routes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(routes) != 124 {
+		t.Fatalf("incomplete baseline: %d routes", len(routes))
+	}
+	a := &App{}
+	a.handler()
+	checkExpressRoutes(t, a, routes)
+}
+
+func checkExpressRoutes(t *testing.T, a *App, routes []string) {
+	t.Helper()
 	param := regexp.MustCompile(`:[a-zA-Z0-9_]+`)
 	for _, route := range routes {
 		method, path, _ := strings.Cut(route, " ")
@@ -59,7 +83,4 @@ func TestNodeInterop(t *testing.T) {
 		}
 	}
 	t.Logf("checked %d registered Express routes against Go ServeMux", len(routes))
-	if err != nil {
-		t.Fatalf("local API interoperability test failed (%v), requires Node 24 and installed apps/api dependencies", err)
-	}
 }

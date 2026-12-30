@@ -38,5 +38,6 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' "$origin/")" = 404
 curl -fsS "$origin/api/v1/leaderboard" | grep -F '"items":[]'
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$origin/api/v1/me")" = 401
 "${compose[@]}" restart api
+origin="http://$("${compose[@]}" port api 8080)"
 curl --retry 12 --retry-delay 1 --retry-all-errors -fsS "$origin/health" | grep -F '"ok":true'
 echo "Go API, MySQL and Redis passed."

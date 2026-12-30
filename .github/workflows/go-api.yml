@@ -45,36 +45,12 @@ jobs:
           cache-dependency-path: apps/api-go/go.sum
       - name: Test release safeguards
         run: node --test scripts/ci/go-api.test.mjs
-      # Only verification has a Node baseline. A fresh checkout in the release
-      # job contains the Go implementation and its own SQL and gallery files.
-      - name: Fetch the pinned public Node API for interoperability tests
-        uses: actions/checkout@v7
-        with:
-          repository: 42task/maya-server
-          ref: 5b98b72ccfa107e38f7267644e927812c7e02916
-          path: .baseline
-          sparse-checkout: /apps/api/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Compare migration 037 and install the Node baseline
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git -C .baseline rev-parse HEAD)" = "5b98b72ccfa107e38f7267644e927812c7e02916"
-          source_api=.baseline/apps/api
-          cmp "$source_api/database/037-gb-play-sessions.sql" apps/api/database/037-gb-play-sessions.sql
-          test ! -e apps/api/src
-          cp -R "$source_api/src" apps/api/
-          cp "$source_api/package.json" "$source_api/pnpm-lock.yaml" "$source_api/tsconfig.json" apps/api/
-          npm install --global pnpm@11.25.0 --ignore-scripts
-          pnpm --dir apps/api install --frozen-lockfile --ignore-scripts
-      - name: Verify Go API, database migrations and cross-runtime sessions
+      - name: Verify Go API, database migrations and V1 route compatibility
         working-directory: apps/api-go
         env:
           TEST_MYSQL_PORT: "3306"
           TEST_MYSQL_PASSWORD: ci-test-only-user-password
           TEST_REDIS_URL: redis://127.0.0.1:6379
-          TEST_NODE_INTEROP: "1"
         run: |
           go mod verify
           go vet ./...

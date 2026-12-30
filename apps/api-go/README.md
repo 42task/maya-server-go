@@ -59,7 +59,7 @@ go test -tags nodynamic ./...
 CGO_ENABLED=0 go build -tags nodynamic -trimpath -o ../../artifacts/maya-api .
 ```
 
-完整互通测试另需 Node.js 24、pnpm 和支持竞态检测的 Go 环境。重新回到仓库根目录，使用专用临时数据库。没有指定测试环境时，依赖数据库和原服务的测试会跳过。
+公开 CI 使用 124 条 V1 路由清单、真实 MySQL 和 Redis 进行测试。仅本地跨版本互通需要原私有仓库的读取权限，另需 Node.js 24、pnpm 和支持竞态检测的 Go 环境。重新回到仓库根目录，使用专用临时数据库。没有指定测试环境时，依赖数据库和原服务的测试会跳过。
 
 ```sh
 git clone --no-checkout https://github.com/42task/maya-server.git .baseline

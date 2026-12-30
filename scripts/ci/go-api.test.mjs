@@ -52,7 +52,7 @@ test('Go workflow builds only the API after verification and serializes publicat
   assert.ok(yml.includes("github.ref == 'refs/heads/publish'"));
   assert.match(yml, /needs: verify/);
   assert.match(yml, /group: maya-api-go-release\s+cancel-in-progress: false/);
-  assert.match(yml, /TEST_NODE_INTEROP: "1"/);
+  assert.doesNotMatch(yml, /TEST_NODE_INTEROP/);
   assert.match(yml, /go test -tags nodynamic -count=1 -race/);
   assert.match(yml, /context: apps\s+file: apps\/api-go\/Dockerfile/);
   assert.equal(yml.match(/docker\/build-push-action/g)?.length, 1);
@@ -61,16 +61,11 @@ test('Go workflow builds only the API after verification and serializes publicat
   assert.match(yml, /vars\.MAYA_GO_VERIFY_NODES == 'true'/);
 });
 
-test('interoperability uses a pinned source checkout only in verify and compares the shared SQL', async () => {
+test('CI uses a fixed public V1 contract without a private repository token', async () => {
   const yml = await readFile(new URL('../../.github/workflows/go-api.yml', import.meta.url), 'utf8');
-  const [verify, release] = yml.split('\n  publish:\n');
-  assert.match(verify, /repository: 42task\/maya-server\s+ref: 5b98b72ccfa107e38f7267644e927812c7e02916\s+path: \.baseline/);
-  assert.ok(verify.includes('sparse-checkout: /apps/api/'));
-  assert.ok(verify.includes('cmp "$source_api/database/037-gb-play-sessions.sql" apps/api/database/037-gb-play-sessions.sql'));
-  const copied = verify.indexOf('cp -R "$source_api/src" apps/api/');
-  assert.ok(copied > 0 && copied < verify.indexOf('pnpm --dir apps/api install'));
-  assert.doesNotMatch(verify, /cp .*database/);
-  assert.doesNotMatch(release, /\.baseline|pnpm|source_api/);
+  assert.doesNotMatch(yml, /repository: 42task\/maya-server\s|\.baseline|pnpm/);
+  const routes = await readFile(new URL('../../apps/api-go/testdata/v1-routes.txt', import.meta.url), 'utf8');
+  assert.equal(new Set(routes.trim().split('\n')).size, 124);
 });
 
 test('Go image publication denies the Node repo, PRs and verification-only branches before commands', () => {
