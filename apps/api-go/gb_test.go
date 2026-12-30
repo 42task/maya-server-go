@@ -119,6 +119,8 @@ func TestGBLibraryIntegration(t *testing.T) {
 	c.exec("INSERT INTO game_device_signature(binding_id,request_id) VALUES (?,?)", binding, randomHex(16))
 	c.exec("INSERT INTO gb_browser_session(token_hash,binding_id,expires_at) VALUES (?,?,?)", hash(web), binding, sqlDate(date(expires)))
 
+	// Use a fresh client IP per test so request limits still apply within each run.
+	remote := "[fd00::" + randomHex(2) + ":" + randomHex(2) + "]:5000"
 	// Browser endpoints use a same-origin cookie, while devices use bearers.
 	call := func(token, path string, body M) (int, M) {
 		method := "GET"
@@ -132,7 +134,7 @@ func TestGBLibraryIntegration(t *testing.T) {
 		r := httptest.NewRequest(method, "/api/v1"+path, bytes.NewReader(data))
 		r.Header.Set("Origin", a.Origin)
 		r.Header.Set("Content-Type", "application/json")
-		r.RemoteAddr = "[fd00::" + root.id[:min(len(root.id), 4)] + "]:5000"
+		r.RemoteAddr = remote
 		if token == admin || token == web {
 			r.AddCookie(&http.Cookie{Name: adminCookieName, Value: token})
 		} else if token != "" {
@@ -251,7 +253,7 @@ func TestGBLibraryIntegration(t *testing.T) {
 		t.Fatalf("reuse outcomes %v", reused)
 	}
 	linked := expect(200, web, private+"/library", nil)["games"].([]any)[0].(M)
-	if linked["url"] != nil || linked["coverSource"] != "default" {
+	if linked["url"] != nil || linked["coverSource"] != "default" || linked["system"] != "GB" {
 		t.Fatal("shared metadata exposed")
 	}
 	mono := expect(200, device, personal+"?covers=mono2", nil)["games"].([]any)[0].(M)["mono"]
@@ -266,6 +268,10 @@ func TestGBLibraryIntegration(t *testing.T) {
 	expect(200, web, private+"/remove", M{"sha": sha})
 	expect(404, device, personal+"/"+sha+"/download", nil)
 
+	checkGBSystems(t, c, bucket, expect,
+		gbTestShelf{private, web, personal, device},
+		gbTestShelf{"/admin/gb", admin, "/gb/games", packageToken})
+
 	for _, r := range gbReleases {
 		file := (gbLibrary{c, root.id, false}).rawPrefix() + randomHex(20) + ".bin"
 		c.exec("INSERT INTO gb_cartridge(appid,owner_id,sha,name,object_name,byte_size) VALUES (?,?,?,?,?,?)", a.AppID, root.id, r.sha, "test", file, r.size)
@@ -279,6 +285,24 @@ func TestGBLibraryIntegration(t *testing.T) {
 	download := "/gb/games/" + gbReleases[3].sha + "/download"
 	expect(404, packageToken, download+"?gbc=reflux-v1", nil)
 	expect(200, packageToken, download+"?gbc=reflux-v2", nil)
+	// Multi-system support is independent of the pinned release allowlist.
+	expect(404, packageToken, download+gbSystemsQuery, nil)
+	expect(404, paired, download+gbSystemsQuery+"&gbc=reflux-v2", nil)
+	expect(200, packageToken, download+gbSystemsQuery+"&gbc=reflux-v2", nil)
+	plain := expect(200, packageToken, "/gb/games"+gbSystemsQuery, nil)["games"].([]any)
+	if len(plain) != 1 || plain[0].(M)["sha"] != oldSHA || plain[0].(M)["system"] != "GB" {
+		t.Fatal("unindexed encrypted GB or pinned release visibility")
+	}
+	featured := expect(200, packageToken, "/gb/games"+gbSystemsQuery+"&gbc=reflux-v2", nil)["games"].([]any)
+	if len(featured) != len(gbReleases)+1 {
+		t.Fatal("missing featured releases")
+	}
+	for i, r := range gbReleases {
+		row := featured[i].(M)
+		if row["sha"] != r.sha || row["system"] != "GBC" || row["author"] != "reflux" || row["gbc"] != true {
+			t.Fatalf("incorrect featured release at %d", i)
+		}
+	}
 	devices := expect(200, admin, "/admin/gb/library", nil)["devices"].([]any)
 	expect(200, admin, "/admin/gb/revoke", M{"id": devices[0].(M)["id"]})
 	expect(401, paired, "/gb/games", nil)
@@ -288,4 +312,99 @@ func TestGBLibraryIntegration(t *testing.T) {
 	c.exec("DELETE FROM game_device_binding WHERE id=?", binding)
 	expect(401, web, private+"/library", nil)
 	expect(401, device, personal, nil)
+}
+
+const gbSystemsQuery = "?systems=gb-gbc-fc-v1"
+
+type gbTestShelf struct {
+	webPath, cookie, devicePath, token string
+}
+
+func checkGBSystems(t *testing.T, c *C, bucket gbTestBucket, expect func(int, string, string, M) M, personal, shared gbTestShelf) {
+	t.Helper()
+	compatible, color := gbTestBytes(), gbTestBytes()
+	compatible[0x143] = 0x80
+	compatible[0x14d] -= 0x80
+	color[0x143] = 0xc0
+	color[0x14d] -= 0xc0
+	fc := make([]byte, 16+16384)
+	copy(fc, []byte{'N', 'E', 'S', 0x1a, 1})
+	for _, tc := range []struct {
+		system string
+		rom    []byte
+	}{{"GB", compatible}, {"GBC", color}, {"FC", fc}} {
+		rom := tc.rom
+		sha := hash(string(rom))
+		md := fmt.Sprintf("%x", md5.Sum(rom))
+		meta := M{"bytes": len(rom), "sha": sha, "storage": "raw", "header": base64.StdEncoding.EncodeToString(rom[0x100:0x150])}
+		if tc.system == "FC" {
+			expect(422, personal.cookie, personal.webPath+"/uploads", meta)
+			meta["header"] = base64.StdEncoding.EncodeToString(rom[:16])
+		}
+		signed := expect(200, personal.cookie, personal.webPath+"/uploads", meta)
+		url, _, _ := strings.Cut(text(signed["url"]), "?")
+		bucket["/gb/"+gbObject(url)] = rom
+		// The client-supplied label must never override the inspected object.
+		publish := M{"name": "test", "sha": sha, "bytes": len(rom), "md5": md, "storage": "raw", "url": url, "system": "GB"}
+		expect(200, personal.cookie, personal.webPath+"/games", publish)
+		if got := str(c.one("SELECT console_type FROM gb_rom WHERE appid=? AND sha=?", c.AppID, sha)["console_type"]); got != tc.system {
+			t.Fatalf("indexed %s as %s", tc.system, got)
+		}
+		if tc.system == "GBC" {
+			// Simulate an older index with the migration default and a cold validation cache.
+			c.exec("UPDATE gb_rom SET console_type='GB' WHERE appid=? AND sha=?", c.AppID, sha)
+			c.gbMu.Lock()
+			delete(c.gbValidated, sha)
+			c.gbMu.Unlock()
+		}
+		lookup := M{"sha": sha, "bytes": len(rom), "name": "linked", "md5": md, "proof": hash("\x01" + string(rom))}
+		if expect(200, shared.cookie, shared.webPath+"/reuse", lookup)["status"] != "added" {
+			t.Fatalf("%s reuse failed", tc.system)
+		}
+		if tc.system == "FC" {
+			c.App.migrate(c.Ctx)
+		}
+
+		find := func(token, path string) M {
+			for _, v := range expect(200, token, path, nil)["games"].([]any) {
+				if row := v.(M); row["sha"] == sha {
+					return row
+				}
+			}
+			return nil
+		}
+		for _, shelf := range []gbTestShelf{personal, shared} {
+			row := find(shelf.cookie, shelf.webPath+"/library")
+			if row["system"] != tc.system || (shelf == shared && row["url"] != nil) {
+				t.Fatalf("%s web metadata in %s", tc.system, shelf.webPath)
+			}
+			download := shelf.devicePath + "/" + sha + "/download"
+			duplicate := gbSystemsQuery + "&systems=gb-gbc-fc-v1"
+			for _, query := range []string{"", "?gbc=reflux-v2", "?systems=unknown", duplicate} {
+				legacy := find(shelf.token, shelf.devicePath+query)
+				if _, tagged := legacy["system"]; tagged || (legacy != nil) != (tc.system == "GB") {
+					t.Fatalf("legacy visibility for %s in %s%s", tc.system, shelf.devicePath, query)
+				}
+			}
+			if tc.system == "GB" {
+				expect(200, shelf.token, download, nil)
+			} else {
+				expect(404, shelf.token, download, nil)
+				expect(404, shelf.token, download+duplicate, nil)
+			}
+			if find(shelf.token, shelf.devicePath+gbSystemsQuery)["system"] != tc.system {
+				t.Fatalf("multi-system list for %s in %s", tc.system, shelf.devicePath)
+			}
+			multi := find(shelf.token, shelf.devicePath+gbSystemsQuery+"&covers=mono2")
+			if multi["system"] != tc.system || multi["mono"] == nil {
+				t.Fatalf("multi-system cover for %s in %s", tc.system, shelf.devicePath)
+			}
+			ticket := expect(200, shelf.token, download+gbSystemsQuery, nil)
+			if ticket["seed"] != nil || ticket["bytes"] != float64(len(rom)) || !strings.HasPrefix(text(ticket["url"]), url+"?") {
+				t.Fatalf("multi-system download for %s in %s", tc.system, shelf.devicePath)
+			}
+			expect(200, shelf.cookie, shelf.webPath+"/remove", M{"sha": sha})
+			expect(404, shelf.token, download+gbSystemsQuery, nil)
+		}
+	}
 }

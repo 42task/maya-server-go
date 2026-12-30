@@ -11,7 +11,7 @@ import (
 )
 
 var gbCode = regexp.MustCompile(`^[0-9]{8}$`)
-var gbHeader = regexp.MustCompile(`^[a-zA-Z0-9+/]{107}=$`)
+var gbHeader = regexp.MustCompile(`^([a-zA-Z0-9+/]{107}=|[a-zA-Z0-9+/]{22}==)$`)
 
 // A library always carries the authenticated owner and a server-selected
 // table. Neither value can be overridden by JSON or query parameters.
@@ -40,7 +40,7 @@ func (c *C) gbWebLibrary(personal bool) gbLibrary {
 func (c *C) boundGBDevice() Session {
 	s := c.bearer("device")
 	if s.UserID == "" || s.DeviceBindingID == "" || !s.DeviceSigning || s.GameID != "pocket-gb" {
-		fail(401, "GB_BINDING_REQUIRED", "请重新绑定口袋 GB")
+		fail(401, "GB_BINDING_REQUIRED", "请重新绑定游戏机")
 	}
 	return s
 }
@@ -138,6 +138,11 @@ func (a *App) gbRoutes() {
 	a.cartridgeRoutes(true)
 }
 
+func (c *C) gbMultiSystem() bool {
+	systems := c.R.URL.Query()["systems"]
+	return len(systems) == 1 && systems[0] == "gb-gbc-fc-v1"
+}
+
 func (a *App) cartridgeRoutes(personal bool) {
 	web, device := "/admin/gb", "/gb/games"
 	if personal {
@@ -148,17 +153,17 @@ func (a *App) cartridgeRoutes(personal bool) {
 		g, releases := c.gbDeviceLibrary(personal)
 		c.W.Header().Set("X-GB-Covers", strconv.Itoa(c.gbCoverCount))
 		covers := c.R.URL.Query()["covers"]
-		return M{"games": g.list(false, len(covers) == 1 && covers[0] == "mono2", releases)}
+		return M{"games": g.list(false, len(covers) == 1 && covers[0] == "mono2", releases, c.gbMultiSystem())}
 	})
 	a.route("GET", device+"/{sha}/download", func(c *C) any {
 		c.ipLimit("gb-download", 60)
 		g, releases := c.gbDeviceLibrary(personal)
 		c.limit("gb-download-owner:"+g.owner, 24, 60)
-		return g.download(c.R.PathValue("sha"), releases)
+		return g.download(c.R.PathValue("sha"), releases, c.gbMultiSystem())
 	})
 	a.route("GET", web+"/library", func(c *C) any {
 		g := c.gbWebLibrary(personal)
-		response := M{"games": g.list(true, false, len(gbReleases))}
+		response := M{"games": g.list(true, false, len(gbReleases), true)}
 		if !personal {
 			devices := []M{}
 			for _, row := range c.query(`SELECT id,paired_at FROM gb_device WHERE appid=? AND owner_id=?
@@ -221,12 +226,12 @@ func (a *App) cartridgeRoutes(personal bool) {
 		size := gbBytes(sizeFields)
 		header, sha := text(c.Body["header"]), text(c.Body["sha"])
 		if !gbHeader.MatchString(header) || !tokenRE.MatchString(sha) {
-			fail(422, "GB_HEADER_REQUIRED", "缺少 GB 卡带头，请刷新网页并重新选择 ROM")
+			fail(422, "GB_HEADER_REQUIRED", "缺少卡带头，请刷新网页并重新选择 ROM")
 		}
 		g.checkRelease(sha, size, storage == "raw")
 		data, err := base64.StdEncoding.DecodeString(header)
 		must(err)
-		checkGbHeader(data, size, sha)
+		checkGbHeader(data, size, sha, storage == "raw")
 		if !c.Storage {
 			fail(503, "GB_UPLOAD_UNAVAILABLE", "当前环境未配置卡带上传服务")
 		}

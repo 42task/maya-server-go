@@ -117,7 +117,7 @@ func (a *App) migrate(ctx context.Context) {
 	}
 	c.ddl("ALTER TABLE gb_cartridge ADD COLUMN cover_webp BLOB NULL")
 	c.ddl("ALTER TABLE gb_cartridge ADD COLUMN cover_mono BLOB NULL")
-	c.schema("019-device-security", "026-aiui-binding", "027-gb-personal", "028-rokid-identity", "029-gb-rom", "030-player-web", "031-diezhan-calls", "037-gb-play-sessions")
+	c.schema("019-device-security", "026-aiui-binding", "027-gb-personal", "028-rokid-identity", "029-gb-rom", "030-player-web", "031-diezhan-calls", "037-gb-play-sessions", "038-gb-systems")
 	for _, table := range []string{"gb_cartridge", "gb_personal_cartridge"} {
 		if required(table, "object_name") {
 			c.exec("ALTER TABLE " + table + " MODIFY COLUMN object_name varchar(128) CHARACTER SET ascii COLLATE ascii_bin NULL, ADD INDEX ix_gb_sha (appid,sha,byte_size)")

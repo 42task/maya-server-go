@@ -1,0 +1,1 @@
+ALTER TABLE gb_rom ADD COLUMN console_type ENUM('GB','GBC','FC') NOT NULL DEFAULT 'GB';

@@ -343,7 +343,7 @@ func (c *C) playerAccess(userID string, row M) any {
 	binding := c.one(`SELECT b.id FROM game_device_binding b JOIN game_device_signature sig ON sig.binding_id=b.id
         WHERE b.user_id=? AND b.aiui_app_id='pocket-gb' FOR SHARE`, userID)["id"]
 	if expected != nil && binding != expected {
-		fail(403, "GB_BINDING_REQUIRED", "请先在码鸭制造小程序绑定口袋 GB，再重新扫码登录")
+		fail(403, "GB_BINDING_REQUIRED", "请先在码鸭制造小程序绑定游戏机，再重新扫码登录")
 	}
 	return binding
 }

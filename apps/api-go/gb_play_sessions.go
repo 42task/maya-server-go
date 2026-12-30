@@ -90,7 +90,7 @@ func (c *C) saveGBPlaySession(uid string, s gbPlaySnapshot) {
 	c.tx(func(t *C) {
 		// Lock the owner first so concurrent initial heartbeats cannot both insert.
 		if t.one("SELECT id FROM game_user WHERE appid=? AND id=? FOR UPDATE", t.AppID, uid) == nil {
-			fail(401, "LOGIN_REQUIRED", "请重新绑定口袋 GB")
+			fail(401, "LOGIN_REQUIRED", "请重新绑定游戏机")
 		}
 		prev := t.one(`SELECT game_id,game_name,system_id,source_type,started_at,last_seen_at,active_ms,state
 			FROM gb_play_session WHERE appid=? AND user_id=? AND session_id=? FOR UPDATE`, t.AppID, uid, s.sessionID)

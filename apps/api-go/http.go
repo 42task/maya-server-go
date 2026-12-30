@@ -31,7 +31,7 @@ import (
 const gameID = "leqi-manufacturing"
 const avatarOrigin = "https://maya-avatars-1251022382.cos.ap-nanjing.myqcloud.com"
 
-var games = []M{{"gameId": gameID, "name": "码鸭制造"}, {"gameId": "pocket-gb", "name": "口袋 GB"}, {"gameId": "storm-coast", "name": "风暴海岸"}}
+var games = []M{{"gameId": gameID, "name": "码鸭制造"}, {"gameId": "pocket-gb", "name": "游戏机"}, {"gameId": "storm-coast", "name": "风暴海岸"}}
 
 // App owns process-wide dependencies and the small shared caches.
 type App struct {

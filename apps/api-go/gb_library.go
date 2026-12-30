@@ -54,23 +54,47 @@ func (g gbLibrary) withArtwork() string {
 	return g.table() + " c LEFT JOIN gb_rom r ON r.appid=c.appid AND r.sha=c.sha AND r.byte_size=c.byte_size"
 }
 
-func (g gbLibrary) list(web, mono bool, releases int) []M {
+// Pinned releases have their own capability check. Unindexed legacy entries
+// remain playable as GB games even when the device predates systems support.
+func gbVisibleSystem(row M, release int64, multiSystem bool) string {
+	if release != 0 {
+		return "GBC"
+	}
+	system := str(row["console_type"])
+	if system == "" || system == "GB" {
+		return "GB"
+	}
+	if !multiSystem {
+		return ""
+	}
+	return system
+}
+
+func (g gbLibrary) list(web, mono bool, releases int, multiSystem bool) []M {
 	if g.personal {
 		releases = 0
 	}
-	fields, from := "", g.table()+" c"
+	fields := ""
 	if web {
-		fields, from = ",r.md5,c.object_name,c.cover_webp IS NOT NULL AS custom", g.withArtwork()
+		fields = ",r.md5,c.object_name,c.cover_webp IS NOT NULL AS custom"
 	} else if mono {
-		fields, from = ",r.md5,c.cover_mono AS sticker", g.withArtwork()
+		fields = ",r.md5,c.cover_mono AS sticker"
 	}
-	rows := g.query("SELECT c.name,c.sha,c.byte_size"+fields+" FROM "+from+`
+	rows := g.query("SELECT c.name,c.sha,c.byte_size,r.console_type"+fields+" FROM "+g.withArtwork()+`
         WHERE c.appid=? AND c.owner_id=? ORDER BY c.updated_at DESC,c.sha LIMIT 128`, g.AppID, g.owner)
 	ordinary := make([]M, 0, len(rows))
 	color := map[string]M{}
 	for _, r := range rows {
 		sha, size := str(r["sha"]), num(r["byte_size"])
+		expected := refluxRelease(sha)
+		system := gbVisibleSystem(r, expected, web || multiSystem)
+		if system == "" {
+			continue
+		}
 		item := M{"name": str(r["name"]), "sha": sha, "bytes": size}
+		if web || multiSystem {
+			item["system"] = system
+		}
 		if web {
 			item["url"] = nil
 			if file := str(r["object_name"]); file != "" {
@@ -88,7 +112,7 @@ func (g gbLibrary) list(web, mono bool, releases int) []M {
 			}
 			item["mono"] = base64.StdEncoding.EncodeToString(bytes)
 		}
-		if expected := refluxRelease(sha); expected != 0 {
+		if expected != 0 {
 			if expected == size {
 				color[sha] = item
 			}
@@ -153,7 +177,7 @@ func (g gbLibrary) setCover() M {
 	return M{"ok": true}
 }
 
-func (g gbLibrary) download(sha string, releases int) M {
+func (g gbLibrary) download(sha string, releases int, multiSystem bool) M {
 	if !tokenRE.MatchString(sha) {
 		gbMissing()
 	}
@@ -169,8 +193,10 @@ func (g gbLibrary) download(sha string, releases int) M {
 			gbMissing()
 		}
 	}
-	row := g.one("SELECT object_name,byte_size,sealed_key FROM "+g.table()+" WHERE appid=? AND owner_id=? AND sha=?", g.AppID, g.owner, sha)
-	if row == nil || (expected != 0 && (num(row["byte_size"]) != expected || row["sealed_key"] != nil)) {
+	row := g.one("SELECT c.object_name,c.byte_size,c.sealed_key,r.console_type FROM "+g.withArtwork()+
+		" WHERE c.appid=? AND c.owner_id=? AND c.sha=?", g.AppID, g.owner, sha)
+	if row == nil || gbVisibleSystem(row, expected, multiSystem) == "" ||
+		(expected != 0 && (num(row["byte_size"]) != expected || row["sealed_key"] != nil)) {
 		gbMissing()
 	}
 	size := gbBytes(M{"bytes": float64(num(row["byte_size"]))})

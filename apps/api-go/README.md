@@ -1,6 +1,6 @@
 # 码鸭 Go API
 
-本仓库将 `g.4mr.cn` 的 Node.js 24 / Express 5 服务移植到 Go，基线提交为 `5b98b72ccfa107e38f7267644e927812c7e02916`。小程序、眼镜、Admin 和网页继续使用同一套 V1 接口。本仓库只包含 Go 后端、SQL、图库数据及测试。Node.js 对照版本仅在测试中检出。Go 进程独立提供服务，运行时不需要 Node.js。独立的 Evennia 服务仍负责 `/mud/`。
+本仓库将 `g.4mr.cn` 的 Node.js 24 / Express 5 服务移植到 Go，基线提交为 `2a977f6564a539fffecd82025180ae754f0c6866`。小程序、眼镜、Admin 和网页继续使用同一套 V1 接口。本仓库只包含 Go 后端、SQL、图库数据及测试。Node.js 对照版本仅在测试中检出。Go 进程独立提供服务，运行时不需要 Node.js。独立的 Evennia 服务仍负责 `/mud/`。
 
 ## 本机快速验证
 
@@ -63,7 +63,7 @@ CGO_ENABLED=0 go build -tags nodynamic -trimpath -o ../../artifacts/maya-api .
 
 ```sh
 git clone --no-checkout https://github.com/42task/maya-server.git .baseline
-git -C .baseline checkout 5b98b72ccfa107e38f7267644e927812c7e02916 -- apps/api
+git -C .baseline checkout 2a977f6564a539fffecd82025180ae754f0c6866 -- apps/api
 cp -R .baseline/apps/api/{src,package.json,pnpm-lock.yaml,tsconfig.json} apps/api/
 pnpm --dir apps/api install --frozen-lockfile --ignore-scripts
 docker compose -p maya-go-tests -f compose.test.yml up -d --wait
@@ -84,5 +84,5 @@ docker compose -p maya-go-tests -f compose.test.yml down -v
 - 在 B0 和 B1 使用相同的 [Stack](../../deploy/compose.go.yml)，只连接现有外部网络 proxy，不暴露宿主机端口。网关采用现有 letsencrypt HTTP 验证。B0 设置 `MAYA_TLS_HOST=g0.4mr.cn` 和 `MAYA_TLS_ALIAS=go.4mr.cn`，B1 设置 `MAYA_TLS_HOST=g1.4mr.cn`，别名留空。只为 DNS 指向本机的域名请求证书。变更解析时须同步目标机证书范围。两个节点都接受 g0、g1、go。DNS 使用指向已有后端主机名的 CNAME，避免把竞价实例的公网 IP 固定到新域名中。一个域名解析到一台机器时，自动补机与跨节点摘除故障流量是两件事。
 - 两端使用统一的 `PUBLIC_ORIGIN` 和 `ADDITIONAL_PUBLIC_ORIGINS` 允许列表。Traefik 保留原 Host，绑定二维码、浏览器来源校验和设备签名使用本次请求的实际源。旧小程序扫码仍从原站进行。
 - 从受控配置注入与原服务一致的微信、Rokid、设备签名和业务库连接。三台 API 共享腾讯云的同一个 MySQL 库和同一 Redis 逻辑库。不要在代码、镜像或日志中放入口令。旧 Redis 的临时票据不会自动复制，切换时预留票据和签名窗口，保持设备密钥不变。云 Redis 需支持 GETDEL、SET NX EX 与 Lua。不要清空共享实例。
-- 原站已有迁移 037。Go Stack 启动只提供服务，不重跑数据迁移或定时清理。未来的兼容性迁移在备份确认后单独执行一次。在 B1 补机使用的镜像或初始化流程中同步此 Stack，确认实际绑定的云角色支持头像与卡带。仅在当前 B1 上点部署不能保证下次补机自动恢复。
+- 原站已有迁移 038。Go Stack 启动只提供服务，不重跑数据迁移或定时清理。未来的兼容性迁移在备份确认后单独执行一次。在 B1 补机使用的镜像或初始化流程中同步此 Stack，确认实际绑定的云角色支持头像与卡带。仅在当前 B1 上点部署不能保证下次补机自动恢复。
 - 从仓库根目录执行 `node scripts/ci/go-api.mjs health "$(git rev-parse HEAD)"`，再分别核对两台主机上的两个 Host、TLS 和原站版本。恢复时可将 Go 服务固定到上一版不可变标签。原站继续提供 Node.js 接口和 Admin。回退 API 不会撤销数据库迁移。

@@ -93,9 +93,9 @@ func (g gbLibrary) indexObject(file string, info gbInfo, md5 string) bool {
 	if actual == nil || actual["sha"] != info.sha || (md5 != "" && actual["md5"] != md5) {
 		return false
 	}
-	g.exec(`INSERT INTO gb_rom(appid,sha,md5,byte_size,proof_hash,object_name)
-        VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE sha=sha`,
-		g.AppID, info.sha, actual["md5"], info.size, actual["proofHash"], file)
+	g.exec(`INSERT INTO gb_rom(appid,sha,md5,byte_size,proof_hash,object_name,console_type)
+        VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE console_type=?`,
+		g.AppID, info.sha, actual["md5"], info.size, actual["proofHash"], file, actual["system"], actual["system"])
 	g.remember(info.sha)
 	return true
 }
@@ -126,7 +126,7 @@ func (g gbLibrary) reuse() M {
 			}
 		}
 	}
-	match := g.one(`SELECT object_name FROM gb_rom WHERE appid=? AND md5=? AND byte_size=? AND sha=? AND proof_hash=?`,
+	match := g.one(`SELECT object_name,console_type FROM gb_rom WHERE appid=? AND md5=? AND byte_size=? AND sha=? AND proof_hash=?`,
 		g.AppID, md5, info.size, info.sha, hash(proof))
 	if match == nil {
 		return M{"status": "upload"}
@@ -135,6 +135,9 @@ func (g gbLibrary) reuse() M {
 		actual := g.inspectGbObject(str(match["object_name"]), info.size, "")
 		if actual == nil || actual["sha"] != info.sha || actual["md5"] != md5 {
 			gbInvalid()
+		}
+		if actual["system"] != str(match["console_type"]) {
+			g.exec("UPDATE gb_rom SET console_type=? WHERE appid=? AND sha=?", actual["system"], g.AppID, info.sha)
 		}
 		g.remember(info.sha)
 	}
