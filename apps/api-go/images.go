@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"image"
 	"image/color"
 	"io"
+	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -173,52 +176,135 @@ type sticker struct {
 
 var galleryKey = regexp.MustCompile(`^(?:[a-f0-9]{64}|[a-f0-9]{32}:\d{5,7})$`)
 
-func (a *App) loadGallery() {
-	fallback, err := os.ReadFile(filepath.Join(a.DatabaseDir, "gb-default.webp"))
+const (
+	gbBoxArtFile     = "gb-boxart.bin"
+	gbBoxCount       = 2209
+	gbBoxKeyCount    = 5204
+	gbBoxHeaderLimit = 1 << 20
+	gbMonoSize       = 4096
+)
+
+// Use pointers to distinguish null indices from the valid first image (0).
+type galleryKeys map[string]*int
+type galleryPair [2][]byte
+
+func readBoxArt(f fs.File) (galleryKeys, []galleryPair) {
+	info, err := f.Stat()
 	must(err)
-	a.defaultArt = sticker{"default", fallback, packMono(fallback)}
-	f, err := os.Open(filepath.Join(a.DatabaseDir, "gb-gallery.json.gz"))
-	if os.IsNotExist(err) {
-		return
+	const maxSize = gbBoxHeaderLimit + gbBoxCount*(65535+gbMonoSize) + sha256.Size
+	if info.Size() < sha256.Size || info.Size() > maxSize {
+		panic("invalid box art size")
 	}
-	defer func() {
-		if recover() != nil {
-			log.Print("GB cover index unreadable, using built-in art")
-		}
-	}()
+	// The file contains a newline-delimited JSON header, packed WebP/mono
+	// pairs and a binary SHA-256 trailer. Read once, then share the backing
+	// bytes across all keys without allocating per-thumbnail image buffers.
+	data := make([]byte, info.Size())
+	_, err = io.ReadFull(f, data)
 	must(err)
-	defer f.Close()
+	body := data[:len(data)-sha256.Size]
+	digest := sha256.Sum256(body)
+	if !bytes.Equal(digest[:], data[len(body):]) {
+		panic("invalid box art checksum")
+	}
+	offset := bytes.IndexByte(body[:min(len(body), gbBoxHeaderLimit)], '\n') + 1
+	var header struct {
+		Version int
+		Keys    galleryKeys
+		Lengths []int
+	}
+	if offset < 2 || json.Unmarshal(body[:offset], &header) != nil || header.Version != 1 ||
+		len(header.Lengths) != gbBoxCount || len(header.Keys) != gbBoxKeyCount {
+		panic("invalid box art header")
+	}
+	images := make([]galleryPair, len(header.Lengths))
+	for i, n := range header.Lengths {
+		if n < 12 || n > 65535 || n+gbMonoSize > len(body)-offset {
+			panic("invalid box art length")
+		}
+		mid, end := offset+n, offset+n+gbMonoSize
+		images[i] = galleryPair{body[offset:mid:mid], body[mid:end:end]}
+		offset = end
+	}
+	if offset != len(body) {
+		panic("extra box art bytes")
+	}
+	return header.Keys, images
+}
+
+func readIllustrations(f fs.File) (galleryKeys, []galleryPair) {
 	z, err := gzip.NewReader(f)
 	must(err)
 	defer z.Close()
 	var pack struct {
 		Version int
-		Keys    map[string]int
-		Images  [][2][]byte
+		Keys    galleryKeys
+		Images  []galleryPair
 	}
 	data, err := io.ReadAll(io.LimitReader(z, (64<<20)+1))
 	must(err)
 	if len(data) > 64<<20 || json.Unmarshal(data, &pack) != nil || pack.Version != 2 || len(pack.Images) != 100 {
 		panic("invalid catalog")
 	}
-	index := map[string]sticker{}
-	seen := map[int]bool{}
-	for k, i := range pack.Keys {
-		if i < 0 || i >= len(pack.Images) || !galleryKey.MatchString(k) {
-			panic("invalid gallery index")
+	return pack.Keys, pack.Images
+}
+
+func (a *App) loadCoverIndex(files fs.FS, name string) {
+	f, err := files.Open(name)
+	if os.IsNotExist(err) {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			log.Print("GB cover index unreadable: ", name)
 		}
-		pair := pack.Images[i]
-		if len(pair[1]) != 4096 || len(pair[0]) > 65535 || !webpHeader(pair[0]) {
+	}()
+	must(err)
+	defer f.Close()
+	var keys galleryKeys
+	var images []galleryPair
+	if name == gbBoxArtFile {
+		keys, images = readBoxArt(f)
+	} else {
+		keys, images = readIllustrations(f)
+	}
+	for _, pair := range images {
+		if len(pair[1]) != gbMonoSize || len(pair[0]) < 12 || len(pair[0]) > 65535 || string(pair[0][8:12]) != "WEBP" {
 			panic("invalid sticker")
 		}
-		index[k] = sticker{"catalog", pair[0], pair[1]}
-		seen[i] = true
 	}
-	if len(seen) != len(pack.Images) {
+	index := make(map[string]sticker, len(keys))
+	seen := make(map[int]bool, len(images))
+	for k, i := range keys {
+		if i == nil || *i < 0 || *i >= len(images) || !galleryKey.MatchString(k) {
+			panic("invalid gallery index")
+		}
+		pair := images[*i]
+		index[k] = sticker{"catalog", pair[0], pair[1]}
+		seen[*i] = true
+	}
+	if len(seen) != len(images) {
 		panic("incomplete catalog")
 	}
-	a.art = index
-	a.gbCoverCount = len(seen)
+	// Publish only after full validation. Duplicate keys between packs count
+	// towards each pack separately, as in the Node X-GB-Covers header.
+	maps.Copy(a.art, index)
+	a.gbCoverCount += len(images)
+}
+
+func (a *App) loadCoverIndexes(files fs.FS) {
+	a.art = make(map[string]sticker)
+	a.gbCoverCount = 0
+	// Box art replaces illustrations for identical keys. Looking up SHA-256
+	// before MD5:size still takes priority over the choice of pack.
+	a.loadCoverIndex(files, "gb-gallery.json.gz")
+	a.loadCoverIndex(files, gbBoxArtFile)
+}
+
+func (a *App) loadGallery() {
+	fallback, err := os.ReadFile(filepath.Join(a.DatabaseDir, "gb-default.webp"))
+	must(err)
+	a.defaultArt = sticker{"default", fallback, packMono(fallback)}
+	a.loadCoverIndexes(os.DirFS(a.DatabaseDir))
 }
 
 func (a *App) automaticArt(sha, md5 string, size int64) sticker {

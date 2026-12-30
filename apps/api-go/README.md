@@ -1,6 +1,8 @@
 # 码鸭 Go API
 
-本仓库将 `g.4mr.cn` 的 Node.js 24 / Express 5 服务移植到 Go，基线提交为 `2a977f6564a539fffecd82025180ae754f0c6866`。小程序、眼镜、Admin 和网页继续使用同一套 V1 接口。本仓库只包含 Go 后端、SQL、图库数据及测试。Node.js 对照版本仅在测试中检出。Go 进程独立提供服务，运行时不需要 Node.js。独立的 Evennia 服务仍负责 `/mud/`。
+本仓库将 `g.4mr.cn` 的 Node.js 24 / Express 5 服务移植到 Go，基线提交为 `f4bf279c4dfb2e0bcfde9308b3d542101aaf9715`。小程序、眼镜、Admin 和网页继续使用同一套 V1 接口。本仓库只包含 Go 后端、SQL、图库数据及测试。Node.js 对照版本仅在测试中检出。Go 进程独立提供服务，运行时不需要 Node.js。独立的 Evennia 服务仍负责 `/mud/`。
+
+生产版在构建时从香港仓库中固定摘要的后端镜像提取封面索引，校验 SHA-256 后随 Go 镜像一同发布。扩展图库不进入公开仓库。基础版本提供 100 张插画，有扩展索引时共 2309 张。已获得该镜像读取权限的开发者可先在仓库根目录运行 `bash scripts/ci/cover-catalog.sh`。共享库最多 4096 张，设备请求 `page=1` 至 `32`，每页 128 张。个人库最多 128 张。
 
 ## 本机快速验证
 
@@ -63,7 +65,7 @@ CGO_ENABLED=0 go build -tags nodynamic -trimpath -o ../../artifacts/maya-api .
 
 ```sh
 git clone --no-checkout https://github.com/42task/maya-server.git .baseline
-git -C .baseline checkout 2a977f6564a539fffecd82025180ae754f0c6866 -- apps/api
+git -C .baseline checkout f4bf279c4dfb2e0bcfde9308b3d542101aaf9715 -- apps/api
 cp -R .baseline/apps/api/{src,package.json,pnpm-lock.yaml,tsconfig.json} apps/api/
 pnpm --dir apps/api install --frozen-lockfile --ignore-scripts
 docker compose -p maya-go-tests -f compose.test.yml up -d --wait

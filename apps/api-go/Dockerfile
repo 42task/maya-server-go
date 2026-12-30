@@ -14,7 +14,7 @@ LABEL org.opencontainers.image.source="https://github.com/42task/maya-server-go"
       org.opencontainers.image.revision=$GIT_COMMIT
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/maya-api /maya-api
-COPY api/database/*.sql api/database/gb-default.webp api/database/gb-gallery.json.gz /database/
+COPY api/database/*.sql api/database/gb-* /database/
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/maya-api", "-healthcheck"]

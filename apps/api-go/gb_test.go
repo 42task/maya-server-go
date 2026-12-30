@@ -16,6 +16,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -63,7 +65,13 @@ func gbTestCover() string {
 func TestGBCovers(t *testing.T) {
 	a := &App{DatabaseDir: "../api/database"}
 	a.loadGallery()
-	if a.gbCoverCount != 100 || len(a.defaultArt.mono) != 4096 {
+	want := 100
+	if _, err := os.Stat(filepath.Join(a.DatabaseDir, gbBoxArtFile)); err == nil {
+		want += gbBoxCount
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if a.gbCoverCount != want || len(a.defaultArt.mono) != 4096 {
 		t.Fatal("missing sticker gallery")
 	}
 	image := normalizeCover(gbTestCover())

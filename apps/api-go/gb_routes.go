@@ -152,8 +152,17 @@ func (a *App) cartridgeRoutes(personal bool) {
 		c.ipLimit("gb-list", 240)
 		g, releases := c.gbDeviceLibrary(personal)
 		c.W.Header().Set("X-GB-Covers", strconv.Itoa(c.gbCoverCount))
-		covers := c.R.URL.Query()["covers"]
-		return M{"games": g.list(false, len(covers) == 1 && covers[0] == "mono2", releases, c.gbMultiSystem())}
+		query := c.R.URL.Query()
+		page := 0
+		if pages := query["page"]; !personal && len(pages) != 0 {
+			n, err := strconv.Atoi(pages[0])
+			if len(pages) != 1 || err != nil || n < 1 || n > gbSharedPages || strconv.Itoa(n) != pages[0] {
+				fail(422, "INVALID_INPUT", "共享库页码应为 1 至 32")
+			}
+			page = n - 1
+		}
+		covers := query["covers"]
+		return M{"games": g.list(false, len(covers) == 1 && covers[0] == "mono2", releases, c.gbMultiSystem(), page)}
 	})
 	a.route("GET", device+"/{sha}/download", func(c *C) any {
 		c.ipLimit("gb-download", 60)
@@ -163,7 +172,7 @@ func (a *App) cartridgeRoutes(personal bool) {
 	})
 	a.route("GET", web+"/library", func(c *C) any {
 		g := c.gbWebLibrary(personal)
-		response := M{"games": g.list(true, false, len(gbReleases), true)}
+		response := M{"games": g.list(true, false, len(gbReleases), true, 0)}
 		if !personal {
 			devices := []M{}
 			for _, row := range c.query(`SELECT id,paired_at FROM gb_device WHERE appid=? AND owner_id=?

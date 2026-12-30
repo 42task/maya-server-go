@@ -188,11 +188,9 @@ func (g gbLibrary) save(info gbInfo, file string, sealed []byte) M {
 	status := "added"
 	g.tx(func(t *C) {
 		t.one("SELECT id FROM game_user WHERE id=? FOR UPDATE", g.owner)
-		items := t.query("SELECT sha,object_name FROM "+g.table()+" WHERE appid=? AND owner_id=? FOR UPDATE", g.AppID, g.owner)
-		for _, row := range items {
-			if str(row["sha"]) != info.sha {
-				continue
-			}
+		row := t.one("SELECT object_name FROM "+g.table()+" WHERE appid=? AND owner_id=? AND sha=? FOR UPDATE",
+			g.AppID, g.owner, info.sha)
+		if row != nil {
 			if file == "" {
 				status = "existing"
 				return
@@ -204,7 +202,8 @@ func (g gbLibrary) save(info gbInfo, file string, sealed []byte) M {
                 WHERE appid=? AND owner_id=? AND sha=?`, info.name, info.size, sealed, g.AppID, g.owner, info.sha)
 			return
 		}
-		if len(items) >= 128 {
+		count := t.one("SELECT COUNT(*) AS total FROM "+g.table()+" WHERE appid=? AND owner_id=?", g.AppID, g.owner)
+		if num(count["total"]) >= int64(g.capacity()) {
 			fail(409, "GB_FULL", "云端卡带已满，请先下架部分游戏")
 		}
 		var objectName any

@@ -17,6 +17,9 @@ for target in linux-amd64 darwin-arm64; do
       go build -mod=readonly -tags nodynamic -trimpath -buildvcs=false -ldflags="-s -w" -o "$dir/maya-api" .
   )
   cp apps/api/database/*.sql apps/api/database/gb-default.webp apps/api/database/gb-gallery.json.gz "$dir/database/"
+  if [[ -f apps/api/database/gb-boxart.bin ]]; then
+    cp apps/api/database/gb-boxart.bin "$dir/database/"
+  fi
   cp apps/api-go/README.md "$dir/"
   tar -C "$stage" -czf "$stage/$name.tar.gz" "$name"
   mv "$stage/$name.tar.gz" artifacts/

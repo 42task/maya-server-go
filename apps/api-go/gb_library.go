@@ -3,8 +3,21 @@ package main
 import (
 	"encoding/base64"
 	"regexp"
+	"slices"
 	"strings"
 )
+
+const (
+	gbPageSize    = 128
+	gbSharedPages = 32
+)
+
+func (g gbLibrary) capacity() int {
+	if g.personal {
+		return gbPageSize
+	}
+	return gbSharedPages * gbPageSize
+}
 
 var gbRawObject = regexp.MustCompile(`^r1_[a-f0-9]{24}_[a-f0-9]{40}\.bin$`)
 
@@ -70,18 +83,58 @@ func gbVisibleSystem(row M, release int64, multiSystem bool) string {
 	return system
 }
 
-func (g gbLibrary) list(web, mono bool, releases int, multiSystem bool) []M {
+func (g gbLibrary) deviceRows(mono bool, releases int, multiSystem bool, page int) []M {
+	art := ""
+	if mono {
+		art = ",r.md5,c.cover_mono AS sticker"
+	}
+	var allowed, excluded []any
+	for i, release := range gbReleases {
+		if i < releases {
+			allowed = append(allowed, release.sha)
+		} else {
+			excluded = append(excluded, release.sha)
+		}
+	}
+	placeholders := func(items []any) string {
+		return "(?" + strings.Repeat(",?", len(items)-1) + ")"
+	}
+	pinned := "0"
+	if len(allowed) > 0 {
+		pinned = "c.sha IN " + placeholders(allowed)
+	}
+	args := append(allowed, g.AppID, g.owner)
+	filter := ""
+	if len(excluded) > 0 {
+		filter += " AND c.sha NOT IN " + placeholders(excluded)
+		args = append(args, excluded...)
+	}
+	if !multiSystem {
+		filter += " AND (r.console_type IS NULL OR r.console_type='GB' OR " + pinned + ")"
+		args = append(args, allowed...)
+	}
+	// Assign pages oldest first after filtering so bulk uploads leave the
+	// first page intact. Each page is then displayed newest first.
+	rows := g.query("SELECT c.name,c.sha,c.byte_size,r.console_type,"+pinned+" AS pinned"+art+
+		" FROM "+g.withArtwork()+" WHERE c.appid=? AND c.owner_id=?"+filter+
+		" ORDER BY pinned DESC,c.updated_at ASC,c.sha DESC LIMIT ? OFFSET ?",
+		append(args, gbPageSize, page*gbPageSize)...)
+	slices.Reverse(rows)
+	return rows
+}
+
+func (g gbLibrary) list(web, mono bool, releases int, multiSystem bool, page int) []M {
 	if g.personal {
 		releases = 0
 	}
-	fields := ""
+	var rows []M
 	if web {
-		fields = ",r.md5,c.object_name,c.cover_webp IS NOT NULL AS custom"
-	} else if mono {
-		fields = ",r.md5,c.cover_mono AS sticker"
+		rows = g.query(`SELECT c.name,c.sha,c.byte_size,r.console_type,r.md5,c.object_name,
+			c.cover_webp IS NOT NULL AS custom FROM `+g.withArtwork()+`
+			WHERE c.appid=? AND c.owner_id=? ORDER BY c.updated_at DESC,c.sha LIMIT ?`, g.AppID, g.owner, g.capacity())
+	} else {
+		rows = g.deviceRows(mono, releases, multiSystem, page)
 	}
-	rows := g.query("SELECT c.name,c.sha,c.byte_size,r.console_type"+fields+" FROM "+g.withArtwork()+`
-        WHERE c.appid=? AND c.owner_id=? ORDER BY c.updated_at DESC,c.sha LIMIT 128`, g.AppID, g.owner)
 	ordinary := make([]M, 0, len(rows))
 	color := map[string]M{}
 	for _, r := range rows {

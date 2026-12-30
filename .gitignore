@@ -28,3 +28,6 @@ apps/api-go/api-go
 *.env
 *.log
 apps/api/tsconfig.json
+
+# Optional deployment-only catalog provided by the release image.
+apps/api/database/gb-boxart.bin

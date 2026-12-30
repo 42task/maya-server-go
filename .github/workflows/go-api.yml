@@ -85,6 +85,9 @@ jobs:
         if: steps.head.outputs.current == 'true'
         id: image
         run: node scripts/ci/go-api.mjs probe
+      - name: Retrieve the verified cover catalog for the release
+        if: steps.head.outputs.current == 'true' && steps.image.outputs.exists == 'false'
+        run: bash scripts/ci/cover-catalog.sh
       - name: Publish the immutable Go image
         if: steps.head.outputs.current == 'true' && steps.image.outputs.exists == 'false'
         id: build
@@ -99,7 +102,6 @@ jobs:
           tags: hkccr.ccs.tencentyun.com/gdgeek/maya-api-go:sha-${{ github.sha }}
           build-args: GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=maya-api-go
-          cache-to: type=gha,scope=maya-api-go,mode=max
       - name: Verify image digest and revision, recheck head and advance both Go tags
         id: release
         if: steps.head.outputs.current == 'true'

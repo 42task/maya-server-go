@@ -6,3 +6,4 @@ api-go/*_test.go
 !api/database/*.sql
 !api/database/gb-default.webp
 !api/database/gb-gallery.json.gz
+!api/database/gb-boxart.bin
