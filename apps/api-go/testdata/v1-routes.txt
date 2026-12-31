@@ -37,6 +37,7 @@ GET /api/v1/games/:gameId/growth
 GET /api/v1/games/:gameId/me
 GET /api/v1/games/:gameId/minigames
 GET /api/v1/games/:gameId/runs
+GET /api/v1/games/pocket-gb/gb/controller
 GET /api/v1/gb/games
 GET /api/v1/gb/games/:sha/download
 GET /api/v1/invites

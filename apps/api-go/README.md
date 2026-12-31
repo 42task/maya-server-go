@@ -4,6 +4,12 @@
 
 生产版在构建时从香港仓库中固定摘要的后端镜像提取封面索引，校验 SHA-256 后随 Go 镜像一同发布。扩展图库不进入公开仓库。基础版本提供 100 张插画，有扩展索引时共 2309 张。已获得该镜像读取权限的开发者可先在仓库根目录运行 `bash scripts/ci/cover-catalog.sh`。共享库最多 4096 张，设备请求 `page=1` 至 `32`，每页 128 张。个人库最多 128 张。
 
+## 手柄找游戏
+
+`GET /api/v1/games/pocket-gb/gb/controller` 使用已验证手机号的微信小程序会话及当前游戏的签名绑定。请求无查询参数，响应禁止缓存。每个 IP 每分钟最多 120 次，每个账号每分钟最多 30 次。
+
+响应含 `bindingId` 和完整的 `games` 数组。个人库最多 128 款，启用专用包的有效 Root 共享库最多 4096 款。各库按更新时间降序、SHA 升序排列，相同 SHA 优先个人库。每项只含 `name`、`sha`、`system` 和 `personal`。手机合并内置游戏后在本地搜索及分批显示。
+
 ## 卡带评分
 
 - `POST /api/v1/admin/gb/rating` 要求同源管理员会话，仅接受 `sha` 和 `rating`。共享库评分范围为 1 到 10 分，最多一位小数。传 `null` 清除管理员评分。每名管理员每分钟最多请求 60 次。
@@ -69,7 +75,7 @@ go test -tags nodynamic ./...
 CGO_ENABLED=0 go build -tags nodynamic -trimpath -o ../../artifacts/maya-api .
 ```
 
-公开 CI 使用 125 条 V1 路由清单、真实 MySQL 和 Redis 进行测试。仅本地跨版本互通需要原私有仓库的读取权限，另需 Node.js 24、pnpm 和支持竞态检测的 Go 环境。重新回到仓库根目录，使用专用临时数据库。没有指定测试环境时，依赖数据库和原服务的测试会跳过。
+公开 CI 使用 126 条 V1 路由清单、真实 MySQL 和 Redis 进行测试。仅本地跨版本互通需要原私有仓库的读取权限，另需 Node.js 24、pnpm 和支持竞态检测的 Go 环境。重新回到仓库根目录，使用专用临时数据库。没有指定测试环境时，依赖数据库和原服务的测试会跳过。
 
 ```sh
 git clone --no-checkout https://github.com/42task/maya-server.git .baseline

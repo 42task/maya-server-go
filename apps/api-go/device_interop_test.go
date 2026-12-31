@@ -54,7 +54,7 @@ func TestNodeInterop(t *testing.T) {
 	}
 }
 
-// Generated from the last released Express app. No private source checkout
+// Express route baseline including the controller catalog. No private source checkout
 // or cross-repository credentials are needed for the public CI job.
 func TestV1Routes(t *testing.T) {
 	b, err := os.ReadFile("testdata/v1-routes.txt")
@@ -62,7 +62,7 @@ func TestV1Routes(t *testing.T) {
 		t.Fatal(err)
 	}
 	routes := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(routes) != 125 {
+	if len(routes) != 126 {
 		t.Fatalf("incomplete baseline: %d routes", len(routes))
 	}
 	a := &App{}

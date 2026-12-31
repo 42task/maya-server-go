@@ -77,6 +77,7 @@ func (c *C) gbDeviceLibrary(personal bool) (gbLibrary, int) {
 }
 
 func (a *App) gbRoutes() {
+	a.route("GET", "/games/pocket-gb/gb/controller", (*C).gbController)
 	a.route("POST", "/games/{gameId}/gb/play-sessions", (*C).writeGBPlaySession)
 	a.route("GET", "/admin/gb/play-sessions", (*C).adminGBPlaySessions)
 	a.route("POST", "/gb/pair", func(c *C) any {

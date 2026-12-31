@@ -65,7 +65,7 @@ test('CI uses a fixed public V1 contract without a private repository token', as
   const yml = await readFile(new URL('../../.github/workflows/go-api.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(yml, /repository: 42task\/maya-server\s|\.baseline|pnpm/);
   const routes = await readFile(new URL('../../apps/api-go/testdata/v1-routes.txt', import.meta.url), 'utf8');
-  assert.equal(new Set(routes.trim().split('\n')).size, 125);
+  assert.equal(new Set(routes.trim().split('\n')).size, 126);
 });
 
 test('Go image publication denies the Node repo, PRs and verification-only branches before commands', () => {

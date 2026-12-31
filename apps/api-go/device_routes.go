@@ -90,6 +90,11 @@ func (c *C) grantBLEKey() any {
 	}
 	c.limit("ble-key:"+s.UserID, 10, 60)
 	game := c.game()
+	id := c.controllerBinding(s, game)
+	return M{"gameId": game, "userId": s.UserID, "bindingId": id, "bleKey": deviceBLEKey(c.MasterKey, game, id)}
+}
+
+func (c *C) controllerBinding(s Session, game string) string {
 	binding := c.listBindings(s.UserID, s.Hash)[game]
 	if binding == nil {
 		fail(404, "DEVICE_NOT_BOUND", "请先绑定当前游戏的眼镜")
@@ -97,8 +102,7 @@ func (c *C) grantBLEKey() any {
 	if binding["binding_id"] == nil {
 		signatureRequired()
 	}
-	id := validID(binding["id"])
-	return M{"gameId": game, "userId": s.UserID, "bindingId": id, "bleKey": deviceBLEKey(c.MasterKey, game, id)}
+	return validID(binding["id"])
 }
 
 func (c *C) legacyDeviceClaim() any {

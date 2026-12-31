@@ -254,6 +254,14 @@ async function interop() {
       const rows = ids.map(id => [appId,owner,id,'同名卡带',32768]);
       await db.query('INSERT INTO '+table+'(appid,owner_id,sha,name,byte_size) VALUES ?', [rows]);
     }
+    // The original ce24fcc baseline predates the phone search extension.
+    const controller = gb + '/gb/controller';
+    if (routes.includes('GET /api/v1' + controller)) {
+      const catalog = await compare(controller, mini);
+      assert.equal(catalog.games.length, shared.length);
+      assert.equal(catalog.games.filter(game => game.personal).length, 4);
+      console.log('controller catalog, personal precedence and full shared list passed');
+    }
     const rank = '/admin/gb/rating', url = '/gb/games?systems=gb-gbc-fc-v1&sort=nintendoLife';
     const old = await compare('/gb/games', pkg);
     const checkRatings = async () => {
