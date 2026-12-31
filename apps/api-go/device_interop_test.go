@@ -62,7 +62,7 @@ func TestV1Routes(t *testing.T) {
 		t.Fatal(err)
 	}
 	routes := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(routes) != 124 {
+	if len(routes) != 125 {
 		t.Fatalf("incomplete baseline: %d routes", len(routes))
 	}
 	a := &App{}

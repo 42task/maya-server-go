@@ -303,7 +303,14 @@ func (a *App) loadCoverIndexes(files fs.FS) {
 func (a *App) loadGallery() {
 	fallback, err := os.ReadFile(filepath.Join(a.DatabaseDir, "gb-default.webp"))
 	must(err)
-	a.defaultArt = sticker{"default", fallback, packMono(fallback)}
+	// Use the same packed fallback as Node. WebP decoders can round colors
+	// differently near the four grayscale thresholds.
+	mono, err := os.ReadFile(filepath.Join(a.DatabaseDir, "gb-default.mono"))
+	must(err)
+	if len(mono) != gbMonoSize {
+		panic("invalid default cartridge thumbnail")
+	}
+	a.defaultArt = sticker{"default", fallback, mono}
 	a.loadCoverIndexes(os.DirFS(a.DatabaseDir))
 }
 

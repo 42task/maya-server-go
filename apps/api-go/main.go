@@ -78,6 +78,7 @@ func config() *App {
 		panic("invalid PUBLIC_ORIGIN")
 	}
 	a.configureOrigins(os.Getenv("ADDITIONAL_PUBLIC_ORIGINS"))
+	a.configureGateway(os.Getenv("MAYA_GATEWAY_IP"))
 	if root := strings.TrimSpace(os.Getenv("ROOT_PHONE")); root != "" {
 		a.RootPhone = normalizePhone(root)
 		if a.RootPhone == "" {

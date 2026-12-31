@@ -14,8 +14,104 @@ import (
 
 func originFixture() *App {
 	a := &App{Origin: "https://g0.4mr.cn", MasterKey: bytes.Repeat([]byte{1}, 32)}
-	a.configureOrigins("https://g1.4mr.cn, https://go.4mr.cn, https://example.test:8443")
+	a.configureOrigins("https://g1.4mr.cn, https://go.4mr.cn, https://example.test:8443, https://g.4mr.cn")
 	return a
+}
+
+func TestGatewayConfiguration(t *testing.T) {
+	for _, raw := range []string{"0.0.0.0", "::", "127.0.0.1", "224.0.0.1", "fe80::1", "192.0.2.1/24", "192.0.2.1:443", "192.0.2.1,192.0.2.2", "gateway.test"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("accepted invalid gateway %q", raw)
+				}
+			}()
+			(&App{}).configureGateway(raw)
+		}()
+	}
+	r := httptest.NewRequest("GET", "https://g.4mr.cn/api/v1/games", nil)
+	r.RemoteAddr = "192.0.2.10:1234"
+	r.Header.Set("X-Maya-Client-IP", "198.51.100.5")
+	a := &App{Origin: "https://g.4mr.cn"}
+	a.configureGateway("")
+	if a.originFor(r) != a.Origin || (&C{App: a, R: r}).ip() != "192.0.2.10" {
+		t.Fatal("legacy single-origin deployment trusted a gateway header")
+	}
+	w := httptest.NewRecorder()
+	originFixture().handler().ServeHTTP(w, r)
+	if w.Code != http.StatusMisdirectedRequest {
+		t.Fatal("multi-origin deployment accepted g without a configured gateway")
+	}
+}
+
+func TestGatewayDispatch(t *testing.T) {
+	a := originFixture()
+	a.configureGateway("10.5.0.2")
+	a.ProxyHops = 1
+	h := a.handler()
+	a.route("GET", "/client-check", func(c *C) any {
+		return M{"origin": c.publicOrigin(), "ip": c.ip()}
+	})
+	for _, host := range []string{"g.4mr.cn", "G.4MR.CN:443", "g0.4mr.cn", "g1.4mr.cn", "go.4mr.cn"} {
+		r := httptest.NewRequest("GET", "/api/v1/client-check", nil)
+		r.Host = host
+		r.Header.Set("X-Forwarded-For", "192.0.2.11, 10.5.0.2")
+		r.Header.Set("X-Forwarded-Host", "g.4mr.cn")
+		r.Header.Set("X-Maya-Client-IP", "2001:db8::a")
+		origin := "https://" + strings.TrimSuffix(strings.ToLower(host), ":443")
+		want := "10.5.0.2"
+		if origin == "https://g.4mr.cn" {
+			want = "2001:db8::a"
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var result M
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["origin"] != origin || result["ip"] != want {
+			t.Errorf("%s got %d %s", host, w.Code, w.Body)
+		}
+	}
+	for _, test := range []struct {
+		peer    string
+		clients []string
+	}{
+		{"10.5.0.2, 192.0.2.11", []string{"192.0.2.12"}},
+		{"10.5.0.2", nil},
+		{"10.5.0.2", []string{"192.0.2.12", "192.0.2.12"}},
+		{"10.5.0.2", []string{"192.0.2.12, 192.0.2.13"}},
+		{"10.5.0.2", []string{"192.0.2.12:443"}},
+		{"10.5.0.2", []string{"invalid"}},
+	} {
+		for _, path := range []string{"/health", "/bind", "/api/v1/games"} {
+			r := httptest.NewRequest("GET", "https://g.4mr.cn"+path, nil)
+			r.Header.Set("X-Forwarded-For", test.peer)
+			for _, v := range test.clients {
+				r.Header.Add("X-Maya-Client-IP", v)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusMisdirectedRequest {
+				t.Errorf("%s with %v got %d", path, test, w.Code)
+			}
+		}
+	}
+}
+
+func TestGatewayHealthOrigin(t *testing.T) {
+	a := originFixture()
+	a.configureGateway("2001:db8::a")
+	a.ProxyHops = 1
+	r := httptest.NewRequest("GET", "https://g.4mr.cn/health", nil)
+	r.Header.Set("X-Forwarded-For", "2001:db8::a")
+	r.Header.Set("X-Maya-Client-IP", "192.0.2.20")
+	if a.originFor(r) != "https://g.4mr.cn" || (&C{App: a, R: r}).ip() != "192.0.2.20" {
+		t.Fatal("gateway health probe rejected")
+	}
+	r.Host = "127.0.0.1:8080"
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Del("X-Forwarded-For")
+	if a.originFor(r) != a.Origin || (&C{App: a, R: r}).ip() != "127.0.0.1" {
+		t.Fatal("loopback health probe affected by gateway configuration")
+	}
 }
 
 func TestPublicOriginConfiguration(t *testing.T) {
@@ -83,6 +179,8 @@ func TestPublicOriginDispatch(t *testing.T) {
 
 func TestPublicOriginConcurrency(t *testing.T) {
 	a := originFixture()
+	a.configureGateway("192.0.2.10")
+	a.ProxyHops = 1
 	h := a.handler()
 	// Exercise real HTTP dispatch and the production signature/QR methods
 	// without issuing sessions or storing tickets.
@@ -94,12 +192,16 @@ func TestPublicOriginConcurrency(t *testing.T) {
 	})
 	var wg sync.WaitGroup
 	for range 20 {
-		for _, host := range []string{"g0.4mr.cn", "g1.4mr.cn", "go.4mr.cn"} {
+		for _, host := range []string{"g.4mr.cn", "g0.4mr.cn", "g1.4mr.cn", "go.4mr.cn"} {
 			wg.Go(func() {
 				origin := "https://" + host
 				const path = "/api/v1/origin-check?one=1&two=2"
 				r := httptest.NewRequest("POST", path, strings.NewReader("{}"))
 				r.Host = host
+				if host == "g.4mr.cn" {
+					r.Header.Set("X-Forwarded-For", "192.0.2.10")
+					r.Header.Set("X-Maya-Client-IP", "198.51.100.25")
+				}
 				r.Header.Set("Origin", origin)
 				r.Header.Set("Content-Type", "application/json")
 				r.Header.Set("X-Forwarded-Host", "untrusted.test")

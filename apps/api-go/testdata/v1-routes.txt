@@ -67,6 +67,7 @@ POST /api/v1/admin/gb/personal/reads
 POST /api/v1/admin/gb/personal/remove
 POST /api/v1/admin/gb/personal/reuse
 POST /api/v1/admin/gb/personal/uploads
+POST /api/v1/admin/gb/rating
 POST /api/v1/admin/gb/reads
 POST /api/v1/admin/gb/remove
 POST /api/v1/admin/gb/reuse

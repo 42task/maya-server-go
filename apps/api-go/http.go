@@ -48,9 +48,10 @@ type App struct {
 
 	// Written once at startup. Keeping the primary Origin immutable lets
 	// concurrent requests on different hosts share the same pools and caches.
-	origins map[string]string
-	mux     *http.ServeMux
-	init    sync.Once
+	origins   map[string]string
+	gatewayIP net.IP
+	mux       *http.ServeMux
+	init      sync.Once
 
 	wechat providerCache[wechatToken]
 	cos    providerCache[M]
@@ -160,16 +161,54 @@ func (c *C) requireGame() {
 	}
 }
 
-func (c *C) ip() string {
-	addr, _, err := net.SplitHostPort(c.R.RemoteAddr)
+func (a *App) configureGateway(raw string) {
+	if raw == "" {
+		return
+	}
+	ip := net.ParseIP(raw)
+	if !ip.IsGlobalUnicast() {
+		panic("invalid MAYA_GATEWAY_IP")
+	}
+	a.gatewayIP = ip
+}
+
+func (a *App) proxyPeer(r *http.Request) string {
+	addr, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		addr = "unknown"
 	}
-	hops := strings.Split(c.R.Header.Get("X-Forwarded-For"), ",")
-	if c.ProxyHops > 0 && strings.TrimSpace(hops[0]) != "" {
-		addr = strings.TrimSpace(hops[max(0, len(hops)-c.ProxyHops)])
+	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if a.ProxyHops > 0 && strings.TrimSpace(hops[0]) != "" {
+		addr = strings.TrimSpace(hops[max(0, len(hops)-a.ProxyHops)])
 	}
 	return addr
+}
+
+// Only the gateway may supply the original address on its public host.
+// Keep the same proxy depth for the direct node hosts and ignore this header there.
+func (a *App) gatewayClientIP(r *http.Request) string {
+	if a.gatewayIP == nil && a.origins == nil {
+		return "" // Legacy single-origin deployment.
+	}
+	if !strings.EqualFold(r.Host, "g.4mr.cn") && !strings.EqualFold(r.Host, "g.4mr.cn:443") {
+		return ""
+	}
+	values := r.Header.Values("X-Maya-Client-IP")
+	if a.gatewayIP != nil && len(values) == 1 && len(r.Header.Values("X-Forwarded-For")) <= 1 &&
+		a.gatewayIP.Equal(net.ParseIP(a.proxyPeer(r))) {
+		if ip := net.ParseIP(values[0]); ip != nil {
+			return ip.String()
+		}
+	}
+	fail(http.StatusMisdirectedRequest, "INVALID_HOST", "请求入口无效")
+	return ""
+}
+
+func (c *C) ip() string {
+	if ip := c.gatewayClientIP(c.R); ip != "" {
+		return ip
+	}
+	return c.proxyPeer(c.R)
 }
 
 func (c *C) ipLimit(scope string, count int) { c.limit(scope+":"+hash(c.ip()), count, 60) }
@@ -247,6 +286,8 @@ func localHealthProbe(r *http.Request) bool {
 }
 
 func (a *App) originFor(r *http.Request) string {
+	// Enforce the gateway on every route, including health and bind.
+	a.gatewayClientIP(r)
 	if a.origins == nil {
 		return a.Origin
 	}

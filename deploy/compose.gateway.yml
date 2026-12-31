@@ -1,0 +1,114 @@
+# Optional, separate Docker Standalone stack on the frontend host F.
+# Keep the existing maya stack intact. Default: NO public route.
+name: maya-gateway
+services:
+  gateway:
+    image: haproxy:3.2-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=4m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    cpus: "0.50"
+    networks: [proxy]
+    environment:
+      G0_WEIGHT: ${MAYA_G0_WEIGHT:-1}
+      G1_WEIGHT: ${MAYA_G1_WEIGHT:-1}
+      G1_MODE: ${MAYA_G1_MODE:-balanced}
+    # Inline for Portainer Web Editor, no bind mount or Docker socket.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for weight in "$$G0_WEIGHT" "$$G1_WEIGHT"; do
+          case "$$weight" in ''|*[!0-9]*) exit 2 ;; esac
+          [ "$$weight" -ge 1 ] && [ "$$weight" -le 256 ] || exit 2
+        done
+        cat > /tmp/maya.cfg <<'CONFIG'
+        global
+          maxconn 512
+          ssl-default-server-options ssl-min-ver TLSv1.2
+
+        defaults
+          mode http
+          timeout connect 3s
+          timeout client 65s
+          timeout server 60s
+          timeout http-request 15s
+          timeout http-keep-alive 15s
+          timeout check 4s
+
+        resolvers docker
+          nameserver embedded 127.0.0.11:53
+          resolve_retries 3
+          timeout resolve 2s
+          timeout retry 1s
+          hold valid 30s
+          hold nx 5s
+          hold timeout 5s
+          hold other 5s
+
+        frontend ingress
+          bind :8080
+          http-request return status 200 if { src 127.0.0.1 } { path /live }
+          http-request deny deny_status 403 unless { hdr(host) -i g.4mr.cn g.4mr.cn:443 }
+          http-request deny deny_status 404 unless { path_beg /api/ } or { path /bind }
+          # F Traefik appends the TCP peer as the last hop. Never copy a caller's custom IP.
+          http-request deny deny_status 400 unless { req.hdr_ip(X-Forwarded-For,-1) -m found }
+          http-request set-header X-Maya-Client-IP %[req.hdr_ip(X-Forwarded-For,-1)]
+          http-request del-header X-Forwarded-For
+          http-request del-header X-Real-IP
+          http-request del-header Forwarded
+          http-request set-header Host g.4mr.cn
+          http-request set-header X-Forwarded-Host g.4mr.cn
+          http-request set-header X-Forwarded-Proto https
+          # /health and /version.json on F remain the original Node/Admin release checks.
+          http-request set-path /health if { path /api/health }
+          default_backend api
+
+        backend api
+          balance roundrobin
+          option httpchk
+          http-check send meth GET uri /health ver HTTP/1.1 hdr Host g.4mr.cn hdr X-Maya-Client-IP 127.0.0.1
+          http-check expect status 200
+          retries 1
+          option redispatch 1
+          retry-on conn-failure empty-response 502 503 504
+          # Only explicitly safe, unsigned reads may be sent again after dispatch.
+          acl safe_path path /health /api/v1/games /api/v1/leaderboard /api/v1/me /api/v1/admin/overview /api/v1/admin/statistics /api/v1/admin/gb/library
+          acl signed req.hdr_cnt(X-Device-Signature) gt 0
+          acl signed req.hdr_cnt(X-Device-Nonce) gt 0
+          acl signed req.hdr_cnt(X-Device-Timestamp) gt 0
+          http-request disable-l7-retry unless METH_GET safe_path !signed
+          default-server check inter 5s fall 2 rise 2 init-state fully-down resolvers docker resolve-prefer ipv4 init-addr none ssl verify required ca-file /etc/ssl/certs/ca-certificates.crt
+          server g0 g0.4mr.cn:443 weight "$${G0_WEIGHT}" sni str(g0.4mr.cn) check-sni g0.4mr.cn verifyhost g0.4mr.cn
+        .if streq("$${G1_MODE}",standby)
+          server g1 g1.4mr.cn:443 backup sni str(g1.4mr.cn) check-sni g1.4mr.cn verifyhost g1.4mr.cn
+        .elif streq("$${G1_MODE}",balanced)
+          server g1 g1.4mr.cn:443 weight "$${G1_WEIGHT}" sni str(g1.4mr.cn) check-sni g1.4mr.cn verifyhost g1.4mr.cn
+        .else
+          .alert "G1_MODE must be balanced or standby"
+        .endif
+        CONFIG
+        exec haproxy -W -db -f /tmp/maya.cfg
+    healthcheck:
+      # A backend outage must not make Traefik remove the route and send writes to Node.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    labels:
+      traefik.enable: "${MAYA_GATEWAY_ACTIVE:-false}"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy}
+      traefik.http.routers.maya-gateway.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.maya-gateway.rule: Host(`g.4mr.cn`) && (PathPrefix(`/api/`) || Path(`/bind`))
+      traefik.http.routers.maya-gateway.priority: "110"
+      traefik.http.routers.maya-gateway.tls: "true"
+      traefik.http.routers.maya-gateway.service: maya-gateway
+      traefik.http.services.maya-gateway.loadbalancer.server.port: "8080"
+      com.centurylinklabs.watchtower.enable: "false"
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-proxy}

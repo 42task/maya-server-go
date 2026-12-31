@@ -12,6 +12,7 @@ import { RedisTickets } from '../api/src/tickets.ts';
 import { adminStatistics } from '../api/src/admin-statistics.ts';
 import { AdminLoginStore } from '../api/src/admin-login-store.ts';
 import { AnnouncementStore } from '../api/src/announcement-store.ts';
+import { modifiedFC } from '../api/src/gb-modified.ts';
 import { GbLibrary } from '../api/src/gb-library.ts';
 import { GbPlaySessions } from '../api/src/gb-play-sessions.ts';
 import { createRequire } from 'node:module';
@@ -121,6 +122,12 @@ async function interop() {
     if (!isDeepStrictEqual(a, b)) {
       const diff = Object.keys({ ...a, ...b }).filter((k) => !isDeepStrictEqual(a?.[k], b?.[k]));
       phase += ' mismatched response fields ' + diff.join(',');
+      if (Array.isArray(a?.games) && Array.isArray(b?.games)) {
+        const i = a.games.findIndex((row, j) => !isDeepStrictEqual(row, b.games[j]));
+        const x = a.games[i], y = b.games[i];
+        phase += ' sizes ' + a.games.length + '/' + b.games.length + ' index ' + i +
+          ' keys ' + Object.keys({...x, ...y}).filter(k => !isDeepStrictEqual(x?.[k],y?.[k])).join(',');
+      }
       throw Error();
     }
   }
@@ -232,6 +239,60 @@ async function interop() {
     const pairPath = gb + pending + '/' + pairing.requestId;
     await send(go, pairPath + '/confirm', mini, {});
     const pocket = await send(node, pairPath + '/redeem', null, { claimSecret: pairing.claimSecret });
+    // Exercise all five rating routes against the same MySQL rows. Each implementation
+    // is also the reader for writes made by the other one.
+    const [rated] = await db.query('SELECT sha FROM gb_nintendo_life ORDER BY sha LIMIT 2');
+    assert.equal(rated.length, 2);
+    const sha = rated[0].sha, hack = modifiedFC[0], pkg = 'aix_' + secret();
+    const shared = [sha, rated[1].sha, hack, ...Array.from({length:130}, (_,i)=>hash('test-'+i))];
+    await db.execute('INSERT INTO gb_package(appid,owner_id,token_hash) VALUES (?,?,?)', [appId,admin,hash(pkg)]);
+    for (const [table,owner,ids] of [
+      ['gb_cartridge', admin, shared],
+      ['gb_personal_cartridge', admin, shared.slice(0,4)],
+      ['gb_personal_cartridge', miniId, shared.slice(0,4)]
+    ]) {
+      const rows = ids.map(id => [appId,owner,id,'同名卡带',32768]);
+      await db.query('INSERT INTO '+table+'(appid,owner_id,sha,name,byte_size) VALUES ?', [rows]);
+    }
+    const rank = '/admin/gb/rating', url = '/gb/games?systems=gb-gbc-fc-v1&sort=nintendoLife';
+    const old = await compare('/gb/games', pkg);
+    const checkRatings = async () => {
+      await compare('/admin/gb/library', { cookie });
+      await compare('/admin/gb/personal/library', { cookie });
+      await compare(gb + '/gb/games?sort=nintendoLife', pocket);
+      const first = await compare(url, pkg);
+      const last = await compare(url + '&page=2&covers=mono2', pkg);
+      assert.equal(new Set([...first.games, ...last.games].map(g => g.sha)).size, shared.length);
+      assert.equal(last.games.at(-1).romHack, true);
+      return first;
+    };
+    const original = await checkRatings();
+    for (const [body,status,actor] of [
+      [{sha,rating:8},401,pkg], [{sha,rating:0},422], [{sha,rating:7.12},422],
+      [{sha,rating:'9'},422], [{sha,rating:true},422], [{sha,rating:9,owner_id:admin},422],
+      [{sha,other:null},422], [{sha:hack,rating:10},422], [{sha:hash('absent'),rating:9},404]
+    ]) {
+      const request = base => send(base, rank, actor ?? { cookie }, body, 'POST', status);
+      same(await request(node), await request(go));
+    }
+    await send(go, rank, { cookie }, {sha,rating:10});
+    const edited = await checkRatings();
+    assert.equal(edited.games[0].adminRating, 10);
+    await compare(rank, { cookie }, {sha,rating:9.9});
+    same(old, await compare('/gb/games', pkg));
+    same(old, await compare('/gb/games?sort=nintendoLife&sort=nintendoLife', pkg));
+    await send(node, rank, { cookie }, {sha,rating:null});
+    same(original, await checkRatings());
+    // Both implementations share the per-owner counter and reject the next write.
+    const used = Number(await tickets.client.get('leqi:rate:gb-rating:' + admin));
+    assert.ok(used > 0 && used < 60);
+    for (let i = used; i < 60; i++) {
+      await send(i % 2 ? go : node, rank, { cookie }, { sha, rating: null });
+    }
+    const limited = base => send(base, rank, { cookie }, { sha, rating: 8 }, 'POST', 429);
+    same(await limited(go), await limited(node));
+    same(original, await compare(url, pkg));
+    console.log('five GB rating routes, shared rate limit, overrides, legacy order and pagination passed');
     const start = Date.now() - 600_000;
     const snapshot = {
       sessionId: secret().slice(0, 32), gameId: 'cart-01_fc', gameName: '卡带🎮', system: 'FC',
@@ -274,6 +335,8 @@ async function interop() {
     server.close();
     server.closeAllConnections();
     await tickets.client.close();
+    for (const table of ['gb_package', 'gb_cartridge', 'gb_personal_cartridge'])
+      await db.execute('DELETE FROM ' + table + ' WHERE appid=?', [appId]);
     await db.execute('DELETE FROM game_admin_authority WHERE appid=?', [appId]);
     for (const uid of users) {
       for (const table of [

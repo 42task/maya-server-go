@@ -83,14 +83,19 @@ func gbVisibleSystem(row M, release int64, multiSystem bool) string {
 	return system
 }
 
-func (g gbLibrary) deviceRows(mono bool, releases int, multiSystem bool, page int) []M {
+type gbListOptions struct {
+	web, mono, multiSystem, ranked bool
+	releases, page                 int
+}
+
+func (g gbLibrary) deviceRows(opts gbListOptions) []M {
 	art := ""
-	if mono {
+	if opts.mono {
 		art = ",r.md5,c.cover_mono AS sticker"
 	}
 	var allowed, excluded []any
 	for i, release := range gbReleases {
-		if i < releases {
+		if i < opts.releases {
 			allowed = append(allowed, release.sha)
 		} else {
 			excluded = append(excluded, release.sha)
@@ -109,46 +114,57 @@ func (g gbLibrary) deviceRows(mono bool, releases int, multiSystem bool, page in
 		filter += " AND c.sha NOT IN " + placeholders(excluded)
 		args = append(args, excluded...)
 	}
-	if !multiSystem {
+	if !opts.multiSystem {
 		filter += " AND (r.console_type IS NULL OR r.console_type='GB' OR " + pinned + ")"
 		args = append(args, allowed...)
 	}
-	// Assign pages oldest first after filtering so bulk uploads leave the
-	// first page intact. Each page is then displayed newest first.
+	// Legacy clients select the oldest batch first and display it newest first.
+	from, order := g.withArtwork(), "pinned DESC,c.updated_at ASC,c.sha DESC"
+	if opts.ranked {
+		cols, rank := g.ratingSQL()
+		art += "," + cols
+		from = g.withRatings()
+		order = rank + ",pinned DESC,c.updated_at DESC,c.sha"
+	}
 	rows := g.query("SELECT c.name,c.sha,c.byte_size,r.console_type,"+pinned+" AS pinned"+art+
-		" FROM "+g.withArtwork()+" WHERE c.appid=? AND c.owner_id=?"+filter+
-		" ORDER BY pinned DESC,c.updated_at ASC,c.sha DESC LIMIT ? OFFSET ?",
-		append(args, gbPageSize, page*gbPageSize)...)
-	slices.Reverse(rows)
+		" FROM "+from+" WHERE c.appid=? AND c.owner_id=?"+filter+
+		" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, gbPageSize, opts.page*gbPageSize)...)
+	if !opts.ranked {
+		slices.Reverse(rows)
+	}
 	return rows
 }
 
-func (g gbLibrary) list(web, mono bool, releases int, multiSystem bool, page int) []M {
+func (g gbLibrary) list(opts gbListOptions) []M {
 	if g.personal {
-		releases = 0
+		opts.releases = 0
 	}
 	var rows []M
-	if web {
+	if opts.web {
+		columns, order := g.ratingSQL()
 		rows = g.query(`SELECT c.name,c.sha,c.byte_size,r.console_type,r.md5,c.object_name,
-			c.cover_webp IS NOT NULL AS custom FROM `+g.withArtwork()+`
-			WHERE c.appid=? AND c.owner_id=? ORDER BY c.updated_at DESC,c.sha LIMIT ?`, g.AppID, g.owner, g.capacity())
+            c.cover_webp IS NOT NULL AS custom,`+columns+" FROM "+g.withRatings()+
+			" WHERE c.appid=? AND c.owner_id=? ORDER BY "+order+",c.updated_at DESC,c.sha LIMIT ?", g.AppID, g.owner, g.capacity())
 	} else {
-		rows = g.deviceRows(mono, releases, multiSystem, page)
+		rows = g.deviceRows(opts)
 	}
 	ordinary := make([]M, 0, len(rows))
 	color := map[string]M{}
 	for _, r := range rows {
 		sha, size := str(r["sha"]), num(r["byte_size"])
 		expected := refluxRelease(sha)
-		system := gbVisibleSystem(r, expected, web || multiSystem)
+		system := gbVisibleSystem(r, expected, opts.web || opts.multiSystem)
 		if system == "" {
 			continue
 		}
 		item := M{"name": str(r["name"]), "sha": sha, "bytes": size}
-		if web || multiSystem {
+		if opts.web || opts.ranked {
+			addGBRating(item, r, opts.web)
+		}
+		if opts.web || opts.multiSystem {
 			item["system"] = system
 		}
-		if web {
+		if opts.web {
 			item["url"] = nil
 			if file := str(r["object_name"]); file != "" {
 				item["url"] = gbOrigin + file
@@ -158,7 +174,7 @@ func (g gbLibrary) list(web, mono bool, releases int, multiSystem bool, page int
 			if num(r["custom"]) == 0 {
 				item["coverSource"] = g.automaticArt(sha, str(r["md5"]), size).source
 			}
-		} else if mono {
+		} else if opts.mono {
 			bytes, _ := r["sticker"].([]byte)
 			if bytes == nil {
 				bytes = g.automaticArt(sha, str(r["md5"]), size).mono
@@ -174,13 +190,21 @@ func (g gbLibrary) list(web, mono bool, releases int, multiSystem bool, page int
 		ordinary = append(ordinary, item)
 	}
 	items := make([]M, 0, len(rows))
-	for _, release := range gbReleases[:releases] {
+	for _, release := range gbReleases[:opts.releases] {
 		if item := color[release.sha]; item != nil {
 			item["gbc"], item["author"] = true, "reflux"
 			items = append(items, item)
 		}
 	}
-	return append(items, ordinary...)
+	if len(items) == 0 {
+		return ordinary
+	}
+	items = append(items, ordinary...)
+	// Feature supported Reflux releases only within a score tie.
+	if opts.web || opts.ranked {
+		slices.SortStableFunc(items, compareGBRatings)
+	}
+	return items
 }
 
 func (g gbLibrary) verifyFile() string {

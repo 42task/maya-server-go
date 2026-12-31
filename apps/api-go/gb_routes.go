@@ -134,6 +134,11 @@ func (a *App) gbRoutes() {
 		})
 		return M{"ok": true}
 	})
+	a.route("POST", "/admin/gb/rating", func(c *C) any {
+		g := c.gbWebLibrary(false)
+		c.limit("gb-rating:"+g.owner, 60, 60)
+		return g.setRating()
+	})
 	a.cartridgeRoutes(false)
 	a.cartridgeRoutes(true)
 }
@@ -162,7 +167,12 @@ func (a *App) cartridgeRoutes(personal bool) {
 			page = n - 1
 		}
 		covers := query["covers"]
-		return M{"games": g.list(false, len(covers) == 1 && covers[0] == "mono2", releases, c.gbMultiSystem(), page)}
+		sort := query["sort"]
+		ranked := len(sort) == 1 && sort[0] == "nintendoLife"
+		return M{"games": g.list(gbListOptions{
+			mono:     len(covers) == 1 && covers[0] == "mono2",
+			releases: releases, multiSystem: c.gbMultiSystem(), page: page, ranked: ranked,
+		})}
 	})
 	a.route("GET", device+"/{sha}/download", func(c *C) any {
 		c.ipLimit("gb-download", 60)
@@ -172,7 +182,7 @@ func (a *App) cartridgeRoutes(personal bool) {
 	})
 	a.route("GET", web+"/library", func(c *C) any {
 		g := c.gbWebLibrary(personal)
-		response := M{"games": g.list(true, false, len(gbReleases), true, 0)}
+		response := M{"games": g.list(gbListOptions{web: true, releases: len(gbReleases)})}
 		if !personal {
 			devices := []M{}
 			for _, row := range c.query(`SELECT id,paired_at FROM gb_device WHERE appid=? AND owner_id=?

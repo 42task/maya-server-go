@@ -24,7 +24,7 @@ func seedGBPageRows(g gbLibrary, start, end int) {
 	}
 }
 
-func TestGBPagingIntegration(t *testing.T) {
+func setupGBLists(t *testing.T) (*communityHTTP, gbLibrary, gbLibrary, string, string, string) {
 	h, c := testCommunity(t)
 	h.loadGallery()
 	owner := addGameTestUser(c).id
@@ -42,6 +42,12 @@ func TestGBPagingIntegration(t *testing.T) {
 			c.exec("DELETE FROM "+table+" WHERE appid=?", c.AppID)
 		}
 	})
+	return h, shared, private, admin, pkg, device
+}
+
+func TestGBPagingIntegration(t *testing.T) {
+	h, shared, private, admin, pkg, device := setupGBLists(t)
+	c, owner := shared.C, shared.owner
 	const path = "/gb/games"
 	web := func() []any {
 		return h.do(200, "GET", "/admin/gb/library", adminCookieName+"="+admin, nil)["games"].([]any)

@@ -16,7 +16,7 @@ for target in linux-amd64 darwin-arm64; do
     CGO_ENABLED=0 GOOS="${target%-*}" GOARCH="${target#*-}" \
       go build -mod=readonly -tags nodynamic -trimpath -buildvcs=false -ldflags="-s -w" -o "$dir/maya-api" .
   )
-  cp apps/api/database/*.sql apps/api/database/gb-default.webp apps/api/database/gb-gallery.json.gz "$dir/database/"
+  cp apps/api/database/*.sql apps/api/database/gb-nintendo-life.json apps/api/database/gb-default.mono apps/api/database/gb-default.webp apps/api/database/gb-gallery.json.gz "$dir/database/"
   if [[ -f apps/api/database/gb-boxart.bin ]]; then
     cp apps/api/database/gb-boxart.bin "$dir/database/"
   fi

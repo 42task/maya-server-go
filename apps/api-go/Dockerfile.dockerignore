@@ -5,5 +5,7 @@ api-go/*_test.go
 !api-go/go.sum
 !api/database/*.sql
 !api/database/gb-default.webp
+!api/database/gb-default.mono
+!api/database/gb-nintendo-life.json
 !api/database/gb-gallery.json.gz
 !api/database/gb-boxart.bin
